@@ -26,6 +26,14 @@ private class ThrowingInsertDao : CredentialDao {
     override suspend fun update(credential: CredentialEntity) = Unit
     override suspend fun setCertificate(id: Long, certificate: String?) = Unit
     override suspend fun setLabel(id: Long, label: String?) = Unit
+    override suspend fun updateSealed(
+        id: Long,
+        keystoreAlias: String,
+        secretIv: ByteArray,
+        secretCiphertext: ByteArray,
+        passphraseIv: ByteArray?,
+        passphraseCiphertext: ByteArray?,
+    ) = Unit
     override suspend fun setConfirmEachSignature(id: Long, on: Boolean) = Unit
     override suspend fun delete(credential: CredentialEntity) = Unit
 }

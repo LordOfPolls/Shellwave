@@ -31,6 +31,21 @@ interface CredentialDao {
     @Query("UPDATE credentials SET label = :label WHERE id = :id")
     suspend fun setLabel(id: Long, label: String?)
 
+    /** For the vault's reseal: a full-row [update] from a copy read before the prompt would undo a label, certificate or confirmation switch changed meanwhile. */
+    @Query(
+        "UPDATE credentials SET keystoreAlias = :keystoreAlias, secretIv = :secretIv, " +
+            "secretCiphertext = :secretCiphertext, passphraseIv = :passphraseIv, " +
+            "passphraseCiphertext = :passphraseCiphertext WHERE id = :id",
+    )
+    suspend fun updateSealed(
+        id: Long,
+        keystoreAlias: String,
+        secretIv: ByteArray,
+        secretCiphertext: ByteArray,
+        passphraseIv: ByteArray?,
+        passphraseCiphertext: ByteArray?,
+    )
+
     @Query("UPDATE credentials SET confirmEachSignature = :on WHERE id = :id")
     suspend fun setConfirmEachSignature(id: Long, on: Boolean)
 

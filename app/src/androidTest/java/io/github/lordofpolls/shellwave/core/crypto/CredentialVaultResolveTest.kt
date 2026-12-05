@@ -39,6 +39,25 @@ private class FakeCredentialDao : CredentialDao {
         rows[id]?.let { rows[id] = it.copy(label = label) }
     }
 
+    override suspend fun updateSealed(
+        id: Long,
+        keystoreAlias: String,
+        secretIv: ByteArray,
+        secretCiphertext: ByteArray,
+        passphraseIv: ByteArray?,
+        passphraseCiphertext: ByteArray?,
+    ) {
+        rows[id]?.let {
+            rows[id] = it.copy(
+                keystoreAlias = keystoreAlias,
+                secretIv = secretIv,
+                secretCiphertext = secretCiphertext,
+                passphraseIv = passphraseIv,
+                passphraseCiphertext = passphraseCiphertext,
+            )
+        }
+    }
+
     override suspend fun setConfirmEachSignature(id: Long, on: Boolean) {
         rows[id]?.let { rows[id] = it.copy(confirmEachSignature = on) }
     }

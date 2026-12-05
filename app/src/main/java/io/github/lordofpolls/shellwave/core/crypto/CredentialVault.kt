@@ -395,15 +395,13 @@ constructor(
                     )
                 }
             }
-            credentialDao.update(
-                credential.copy(
-                    keystoreAlias = newAlias,
-                    secretIv = sealedSecret.iv,
-                    secretCiphertext = sealedSecret.ciphertext,
-                    passphraseIv = sealedPassphrase?.iv ?: credential.passphraseIv,
-                    passphraseCiphertext = sealedPassphrase?.ciphertext
-                        ?: credential.passphraseCiphertext,
-                ),
+            credentialDao.updateSealed(
+                id = credential.id,
+                keystoreAlias = newAlias,
+                secretIv = sealedSecret.iv,
+                secretCiphertext = sealedSecret.ciphertext,
+                passphraseIv = sealedPassphrase?.iv ?: credential.passphraseIv,
+                passphraseCiphertext = sealedPassphrase?.ciphertext ?: credential.passphraseCiphertext,
             )
         }
     }
