@@ -28,6 +28,7 @@ internal fun describeConnectFailure(e: Throwable, authMethod: AuthMethod): Strin
             when (authMethod) {
                 is AuthMethod.Password -> "Authentication failed - the server rejected that username or password."
                 is AuthMethod.PrivateKey -> "Authentication failed - the server rejected that username or key."
+                is AuthMethod.HardwareKey -> "Authentication failed - the server rejected that username or key."
                 // The username was already accepted, or the method would not have prompted.
                 is AuthMethod.KeyboardInteractive -> "Authentication failed - the server rejected that response."
             }

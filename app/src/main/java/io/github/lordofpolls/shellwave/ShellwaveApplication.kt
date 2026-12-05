@@ -4,8 +4,14 @@ import android.app.Application
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.ProcessLifecycleOwner
+import androidx.lifecycle.lifecycleScope
 import dagger.hilt.android.HiltAndroidApp
+import io.github.lordofpolls.shellwave.core.db.dao.CredentialDao
 import io.github.lordofpolls.shellwave.core.net.HostReachabilityProbe
+import io.github.lordofpolls.shellwave.ssh.sweepOrphanedHardwareKeys
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import org.bouncycastle.jce.provider.BouncyCastleProvider
 import java.security.Security
 import javax.inject.Inject
@@ -26,7 +32,11 @@ class ShellwaveApplication : Application() {
     @Inject
     lateinit var reachabilityProbe: HostReachabilityProbe
 
+    @Inject
+    lateinit var credentialDao: CredentialDao
+
     override fun onCreate() {
+        val startedAt = System.currentTimeMillis()
         super.onCreate()
         Security.removeProvider("BC")
         Security.insertProviderAt(BouncyCastleProvider(), 1)
@@ -42,5 +52,14 @@ class ShellwaveApplication : Application() {
                 }
             },
         )
+
+        ProcessLifecycleOwner.get().lifecycleScope.launch(Dispatchers.IO) {
+            runCatching {
+                val referenced = credentialDao.observeAll().first()
+                    .mapNotNull { it.keystoreAlias }
+                    .toSet()
+                sweepOrphanedHardwareKeys(referenced, startedAt)
+            }
+        }
     }
 }

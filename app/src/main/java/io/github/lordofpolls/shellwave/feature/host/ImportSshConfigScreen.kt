@@ -39,7 +39,7 @@ import io.github.lordofpolls.shellwave.core.crypto.CredentialVault
 import io.github.lordofpolls.shellwave.core.db.dao.CredentialDao
 import io.github.lordofpolls.shellwave.core.db.dao.HostDao
 import io.github.lordofpolls.shellwave.core.db.entities.CredentialEntity
-import io.github.lordofpolls.shellwave.feature.keys.credentialLabel
+import io.github.lordofpolls.shellwave.core.db.entities.credentialLabel
 import io.github.lordofpolls.shellwave.core.db.entities.HostEntity
 import io.github.lordofpolls.shellwave.ssh.ParsedSshConfig
 import io.github.lordofpolls.shellwave.ssh.ParsedSshHost

@@ -23,8 +23,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import io.github.lordofpolls.shellwave.core.db.entities.CredentialEntity
-import io.github.lordofpolls.shellwave.feature.keys.credentialLabel
+import io.github.lordofpolls.shellwave.core.db.entities.credentialLabel
 import io.github.lordofpolls.shellwave.feature.keys.keyDescription
+import io.github.lordofpolls.shellwave.feature.keys.rememberHardwareLevels
 
 /**
  * The connect-time consent for agent forwarding. Each key is its own tick, pre-ticked, and only the
@@ -42,6 +43,8 @@ fun AgentForwardingDialog(
     var ticked by rememberSaveable(keys.map { it.id }, stateSaver = TickedKeyIdsSaver) {
         mutableStateOf(keys.map { it.id }.toSet())
     }
+
+    val hardwareLevels = rememberHardwareLevels(keys)
 
     AlertDialog(
         modifier = modifier,
@@ -73,7 +76,7 @@ fun AgentForwardingDialog(
                         Column(modifier = Modifier.padding(start = 8.dp)) {
                             Text(credentialLabel(key), style = MaterialTheme.typography.titleSmall)
                             Text(
-                                keyDescription(key, forwarded = true),
+                                keyDescription(key, forwarded = true, hardwareLevels = hardwareLevels),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )

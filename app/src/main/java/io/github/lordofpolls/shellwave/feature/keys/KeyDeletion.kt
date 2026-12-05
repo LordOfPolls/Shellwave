@@ -1,6 +1,15 @@
 package io.github.lordofpolls.shellwave.feature.keys
 
+import io.github.lordofpolls.shellwave.core.crypto.CredentialType
+import io.github.lordofpolls.shellwave.core.db.dao.CredentialDao
+import io.github.lordofpolls.shellwave.core.db.entities.CredentialEntity
 import io.github.lordofpolls.shellwave.core.db.entities.HostEntity
+import io.github.lordofpolls.shellwave.ssh.deleteHardwareKey
+
+suspend fun deleteKey(key: CredentialEntity, credentialDao: CredentialDao) {
+    credentialDao.delete(key)
+    key.keystoreAlias?.takeIf { key.type == CredentialType.HARDWARE_KEY.name }?.let { runCatching { deleteHardwareKey(it) } }
+}
 
 /**
  * `null` when the delete may proceed, else a message naming the hosts using the key.

@@ -157,7 +157,7 @@ constructor(
     ): CaptureResult =
         withContext(Dispatchers.IO) {
             SupportPreferences.recordUse(context)
-            val ssh = SSHClient()
+            val ssh = newSshClient()
             var chainResources: ProxyChainResources = ProxyChainResources(emptyList(), emptyList())
             var timedOut = false
             try {

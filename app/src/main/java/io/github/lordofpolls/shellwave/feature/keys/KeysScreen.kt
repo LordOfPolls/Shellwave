@@ -68,14 +68,18 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.fragment.app.FragmentActivity
-import io.github.lordofpolls.shellwave.core.crypto.CredentialType
 import io.github.lordofpolls.shellwave.core.crypto.CredentialVault
 import io.github.lordofpolls.shellwave.core.db.dao.CredentialDao
 import io.github.lordofpolls.shellwave.core.db.dao.HostDao
 import io.github.lordofpolls.shellwave.core.db.entities.CredentialEntity
+import io.github.lordofpolls.shellwave.core.db.entities.credentialLabel
+import io.github.lordofpolls.shellwave.core.db.entities.isSshKey
 import io.github.lordofpolls.shellwave.core.db.entities.HostEntity
 import io.github.lordofpolls.shellwave.feature.settings.SettingsSwitch
 import io.github.lordofpolls.shellwave.ssh.GeneratedKeyAlgorithm
+import io.github.lordofpolls.shellwave.ssh.HardwareKeyLevel
+import io.github.lordofpolls.shellwave.ssh.HardwareKeyResult
+import io.github.lordofpolls.shellwave.ssh.generateHardwareKey
 import io.github.lordofpolls.shellwave.ssh.generateKeyPair
 import io.github.lordofpolls.shellwave.ssh.parsePublicKeyLine
 import io.github.lordofpolls.shellwave.ssh.publicKeyLineOf
@@ -86,6 +90,7 @@ import io.github.lordofpolls.shellwave.ui.design.FingerprintBlock
 import io.github.lordofpolls.shellwave.ui.design.LocalReadableInset
 import io.github.lordofpolls.shellwave.ui.design.RadioRow
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -109,7 +114,8 @@ fun KeysScreen(
     val clipboard = LocalClipboard.current
 
     val keys = credentialDao.observeAll().collectAsState(initial = emptyList()).value
-        .filter { it.type == CredentialType.PRIVATE_KEY.name }
+        .filter { it.isSshKey() }
+    val hardwareLevels = rememberHardwareLevels(keys)
     val hostsOrNull by hostDao.observeAll().collectAsState<List<HostEntity>, List<HostEntity>?>(initial = null)
     val hosts = hostsOrNull.orEmpty()
 
@@ -119,6 +125,8 @@ fun KeysScreen(
     var renamingId by rememberSaveable { mutableStateOf<Long?>(null) }
     var deletingId by rememberSaveable { mutableStateOf<Long?>(null) }
     var removingUnused by rememberSaveable { mutableStateOf(false) }
+    var fallbackOpen by rememberSaveable { mutableStateOf(false) }
+    var fallbackLabel by rememberSaveable { mutableStateOf<String?>(null) }
     var message by remember { mutableStateOf<String?>(null) }
     val snackbarHostState = remember { SnackbarHostState() }
     LaunchedEffect(message) {
@@ -176,6 +184,7 @@ fun KeysScreen(
                         KeyCard(
                             key = key,
                             usage = keyUsageSummary(key.id, hosts),
+                            hardwareLevels = hardwareLevels,
                             onCopy = {
                                 message = null
                                 scope.launch {
@@ -220,20 +229,67 @@ fun KeysScreen(
             title = "Generate a key",
             confirmLabel = "Generate",
             onDismiss = { generating = false },
-            onConfirm = { label, _, _, algorithm, requireBiometric ->
+            onConfirm = { label, _, _, algorithm, requireBiometric, secureHardware ->
                 runCatching {
-                    val generated = withContext(Dispatchers.Default) { generateKeyPair(algorithm, label) }
-                    credentialVault.storePrivateKey(
-                        generated.privateKeyPem,
-                        null,
-                        generated.publicKeyLine,
-                        label,
-                        requireBiometric,
-                        activity,
-                    )
+                    if (secureHardware) {
+                        withContext(NonCancellable) {
+                            when (val result = withContext(Dispatchers.Default) { generateHardwareKey(label) }) {
+                                is HardwareKeyResult.Created ->
+                                    credentialVault.storeHardwareKey(result.alias, result.publicKeyLine, label)
+                                HardwareKeyResult.NotInHardware -> {
+                                    fallbackLabel = label
+                                    fallbackOpen = true
+                                }
+                            }
+                        }
+                    } else {
+                        val generated = withContext(Dispatchers.Default) { generateKeyPair(algorithm, label) }
+                        credentialVault.storePrivateKey(
+                            generated.privateKeyPem,
+                            null,
+                            generated.publicKeyLine,
+                            label,
+                            requireBiometric,
+                            activity,
+                        )
+                    }
                 }.exceptionOrNull()
             },
             algorithms = GeneratedKeyAlgorithm.entries,
+        )
+    }
+
+    if (fallbackOpen) {
+        AlertDialog(
+            onDismissRequest = { fallbackOpen = false },
+            title = { Text("No secure hardware") },
+            text = {
+                Text(
+                    "This phone can't keep SSH keys in secure hardware. " +
+                        "Generate a normal key, stored encrypted in Shellwave's vault, instead?",
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    fallbackOpen = false
+                    scope.launch {
+                        runCatching {
+                            val generated = withContext(Dispatchers.Default) {
+                                generateKeyPair(GeneratedKeyAlgorithm.ECDSA_P256, fallbackLabel)
+                            }
+                            credentialVault.storePrivateKey(
+                                generated.privateKeyPem,
+                                null,
+                                generated.publicKeyLine,
+                                fallbackLabel,
+                                false,
+                                activity,
+                            )
+                        }.onFailure { message = it.message ?: "Could not store the key" }
+                    }
+                }) { Text("Generate") }
+            },
+            dismissButton = { TextButton(onClick = { fallbackOpen = false }) { Text("Cancel") } },
         )
     }
 
@@ -242,7 +298,7 @@ fun KeysScreen(
             title = "Import a key",
             confirmLabel = "Import",
             onDismiss = { importing = false },
-            onConfirm = { label, pem, passphrase, _, requireBiometric ->
+            onConfirm = { label, pem, passphrase, _, requireBiometric, _ ->
                 runCatching {
                     val publicKeyLine = publicKeyLineOf(pem, passphrase, label)
                     credentialVault.storePrivateKey(
@@ -289,7 +345,7 @@ fun KeysScreen(
     if (removingUnused) {
         // Fresh queries, not the observed lists - see HostDao.countHostsUsingCredential.
         val unused by produceState<List<CredentialEntity>?>(null) {
-            val privateKeys = credentialDao.observeAll().first().filter { it.type == CredentialType.PRIVATE_KEY.name }
+            val privateKeys = credentialDao.observeAll().first().filter { it.isSshKey() }
             value = unusedKeys(privateKeys, hostDao.observeAll().first())
         }
         val listed = unused
@@ -317,7 +373,7 @@ fun KeysScreen(
                             val removable = unusedKeys(listed.orEmpty(), hostDao.observeAll().first())
                             val gainedUse = listed.orEmpty().size - removable.size
                             val failures = removable.mapNotNull { key ->
-                                runCatching { credentialDao.delete(key) }.exceptionOrNull()?.let { credentialLabel(key) to it }
+                                runCatching { deleteKey(key, credentialDao) }.exceptionOrNull()?.let { credentialLabel(key) to it }
                             }
                             message = listOfNotNull(
                                 "Kept $gainedUse that gained a use since you looked.".takeIf { gainedUse > 0 },
@@ -365,7 +421,7 @@ fun KeysScreen(
                             ) ?: keyDeleteBlockReason(credentialLabel(key), inUse)
                             return@launch
                         }
-                        runCatching { credentialDao.delete(key) }.onFailure {
+                        runCatching { deleteKey(key, credentialDao) }.onFailure {
                             // Not named as an in-use failure: the check above already ruled that
                             // out, so whatever is left is something this code does not know.
                             message = "Couldn't delete ${credentialLabel(key)}: ${it.message ?: "unknown error"}"
@@ -382,6 +438,7 @@ fun KeysScreen(
 private fun KeyCard(
     key: CredentialEntity,
     usage: String,
+    hardwareLevels: Map<String, HardwareKeyLevel?>,
     onCopy: () -> Unit,
     onShare: () -> Unit,
     onRename: () -> Unit,
@@ -390,6 +447,7 @@ private fun KeyCard(
     val publicKey = remember(key.publicKeyText) { key.publicKeyText?.let(::parsePublicKeyLine) }
     val fingerprint = remember(publicKey) { publicKey?.let(::sha256Fingerprint) }
     val name = credentialLabel(key)
+    val description = keyDescription(key, hardwareLevels = hardwareLevels)
     Card {
         Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Row(
@@ -402,7 +460,7 @@ private fun KeyCard(
                     Text(
                         // A CA-signed key is accepted wherever that CA is trusted, not just by the
                         // hosts counted here, so the count alone understates its reach.
-                        listOf(keyDescription(key), usage).filter { it.isNotEmpty() }.joinToString(" · "),
+                        listOf(description, usage).filter { it.isNotEmpty() }.joinToString(" · "),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -459,6 +517,7 @@ private fun AddKeyDialog(
         passphrase: String?,
         algorithm: GeneratedKeyAlgorithm,
         requireBiometric: Boolean,
+        secureHardware: Boolean,
     ) -> Throwable?,
     algorithms: List<GeneratedKeyAlgorithm> = emptyList(),
     importing: Boolean = false,
@@ -479,10 +538,13 @@ private fun AddKeyDialog(
         }
     var label by rememberSaveable { mutableStateOf("") }
     var passphrase by remember { mutableStateOf("") }
-    var algorithm by rememberSaveable { mutableStateOf(GeneratedKeyAlgorithm.ED25519) }
+    var algorithm by rememberSaveable { mutableStateOf(GeneratedKeyAlgorithm.ECDSA_P256) }
+    var secureHardware by rememberSaveable { mutableStateOf(true) }
     var requireBiometric by rememberSaveable { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
+    val ecdsaPicked = algorithms.isNotEmpty() && algorithm == GeneratedKeyAlgorithm.ECDSA_P256
+    val hardwareOn = ecdsaPicked && secureHardware
 
     AlertDialog(
         onDismissRequest = { if (!busy) onDismiss() },
@@ -500,7 +562,13 @@ private fun AddKeyDialog(
                     modifier = Modifier.fillMaxWidth(),
                 )
                 algorithms.forEach { option ->
-                    RadioRow(selected = algorithm == option, onClick = { algorithm = option }) {
+                    RadioRow(
+                        selected = algorithm == option,
+                        onClick = {
+                            algorithm = option
+                            if (option == GeneratedKeyAlgorithm.ECDSA_P256) secureHardware = true
+                        },
+                    ) {
                         Text(option.label)
                     }
                 }
@@ -527,12 +595,22 @@ private fun AddKeyDialog(
                             .semantics { contentType = ContentType.Password },
                     )
                 }
-                SettingsSwitch(
-                    title = "Require biometric unlock",
-                    description = "Ask for a fingerprint before this key is used.",
-                    checked = requireBiometric,
-                    onCheckedChange = { requireBiometric = it },
-                )
+                if (ecdsaPicked) {
+                    SettingsSwitch(
+                        title = "Keep in secure hardware",
+                        description = if (secureHardware) "Can't be exported or moved to another phone." else null,
+                        checked = secureHardware,
+                        onCheckedChange = { secureHardware = it },
+                    )
+                }
+                if (!hardwareOn) {
+                    SettingsSwitch(
+                        title = "Require biometric unlock",
+                        description = "Ask for a fingerprint before this key is used.",
+                        checked = requireBiometric,
+                        onCheckedChange = { requireBiometric = it },
+                    )
+                }
                 (error ?: pickError)?.let {
                     Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
                 }
@@ -550,6 +628,7 @@ private fun AddKeyDialog(
                             passphrase.ifBlank { null },
                             algorithm,
                             requireBiometric,
+                            hardwareOn,
                         )
                         busy = false
                         if (failure == null) onDismiss() else error = if (importing) keyImportErrorMessage(failure) else failure.message ?: "Could not store the key"

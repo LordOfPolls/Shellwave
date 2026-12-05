@@ -120,6 +120,7 @@ class ConfigImportTest {
 
     private fun export(
         hosts: List<HostEntity> = listOf(jumpHost, host),
+        credentials: List<CredentialEntity> = listOf(credential),
         settings: Map<String, Any?> =
             mapOf(
                 "themeMode" to "DARK",
@@ -137,7 +138,7 @@ class ConfigImportTest {
             ),
     ) = buildConfigExport(
         hosts = hosts,
-        credentials = listOf(credential),
+        credentials = credentials,
         portForwards = listOf(forward),
         scripts = listOf(script),
         terminalProfiles = listOf(profile),
@@ -171,6 +172,17 @@ class ConfigImportTest {
         assertNull(imported.keystoreAlias)
         assertNull(imported.secretIv)
         assertNull(imported.secretCiphertext)
+    }
+
+    @Test
+    fun aHardwareKeyComesBackWithoutItsAlias() {
+        val hardware = credential.copy(type = "HARDWARE_KEY", keystoreAlias = "ssh_hw_abc", secretIv = null, secretCiphertext = null)
+
+        val imported = parseConfigImport(export(credentials = listOf(hardware))).credentials.single()
+
+        assertEquals("HARDWARE_KEY", imported.type)
+        assertEquals("ssh-ed25519 AAAAC3Nz nas", imported.publicKeyText)
+        assertNull(imported.keystoreAlias)
     }
 
     @Test

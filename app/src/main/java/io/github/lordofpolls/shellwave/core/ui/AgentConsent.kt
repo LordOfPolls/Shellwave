@@ -1,7 +1,7 @@
 package io.github.lordofpolls.shellwave.core.ui
 
 import androidx.compose.runtime.saveable.Saver
-import io.github.lordofpolls.shellwave.core.crypto.CredentialType
+import io.github.lordofpolls.shellwave.core.db.entities.isSshKey
 import io.github.lordofpolls.shellwave.core.db.entities.CredentialEntity
 import io.github.lordofpolls.shellwave.core.db.entities.HostEntity
 import io.github.lordofpolls.shellwave.core.db.entities.decodeAgentKeyIds
@@ -37,5 +37,5 @@ internal suspend fun offeredAgentKeys(
     return requestedIds
         .filter { it in selected }
         .mapNotNull { lookup(it) }
-        .filter { it.type == CredentialType.PRIVATE_KEY.name }
+        .filter { it.isSshKey() }
 }

@@ -7,6 +7,8 @@ import io.github.lordofpolls.shellwave.ssh.KeyboardInteractiveGate
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
+import io.github.lordofpolls.shellwave.ssh.AuthMethod
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -86,5 +88,41 @@ class CredentialVaultResolveTest {
             "must refuse for the right reason (no activity), not fail some other way: ${thrown.message}",
             thrown.message?.contains("needs an activity to prompt from") == true,
         )
+    }
+
+    private fun hardwareKeyRow(alias: String?) = CredentialEntity(
+        type = CredentialType.HARDWARE_KEY.name,
+        label = "phone key",
+        keystoreAlias = alias,
+        secretIv = null,
+        secretCiphertext = null,
+        passphraseIv = null,
+        passphraseCiphertext = null,
+        publicKeyText = "ecdsa-sha2-nistp256 AAAA phone",
+        createdAt = System.currentTimeMillis(),
+    )
+
+    @Test
+    fun resolve_hardwareKey_returnsItsAliasWithoutAnActivity() {
+        val dao = FakeCredentialDao()
+        val id = runBlocking { dao.insert(hardwareKeyRow("ssh_hw_abc")) }
+        val vault = CredentialVault(VaultCrypto(), dao, BiometricGate(), KeyboardInteractiveGate())
+
+        val auth = runBlocking { vault.resolve(id, activity = null) }
+
+        assertEquals(AuthMethod.HardwareKey("ssh_hw_abc", "phone key"), auth)
+    }
+
+    @Test
+    fun resolve_importedHardwareKey_saysItCannotBeMoved() {
+        val dao = FakeCredentialDao()
+        val id = runBlocking { dao.insert(hardwareKeyRow(null)) }
+        val vault = CredentialVault(VaultCrypto(), dao, BiometricGate(), KeyboardInteractiveGate())
+
+        val thrown = assertThrows(IllegalStateException::class.java) {
+            runBlocking { vault.resolve(id, activity = null) }
+        }
+
+        assertTrue(thrown.message, thrown.message!!.contains("another phone's hardware"))
     }
 }

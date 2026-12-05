@@ -74,6 +74,7 @@ private fun authenticate(ssh: SSHClient, username: String, authMethod: AuthMetho
     when (authMethod) {
         is AuthMethod.Password -> ssh.authPassword(username, authMethod.password)
         is AuthMethod.PrivateKey -> ssh.authPublickey(username, keyProviderFor(authMethod))
+        is AuthMethod.HardwareKey -> ssh.authPublickey(username, keyProviderFor(authMethod))
         // TODO: this path is broken. sshj throws NullPointerException inside `UserAuthImpl.handle`
         // and reports it as "Exhausted available authentication methods". Reproduces identically on
         // an unoptimized debug build, so it is not R8. Not yet root-caused past that.

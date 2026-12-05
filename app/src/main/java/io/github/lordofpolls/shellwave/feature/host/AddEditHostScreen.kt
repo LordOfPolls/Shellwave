@@ -71,8 +71,11 @@ import io.github.lordofpolls.shellwave.core.db.entities.decodeAgentKeyIds
 import io.github.lordofpolls.shellwave.core.db.entities.encodeAgentKeyIds
 import io.github.lordofpolls.shellwave.core.db.entities.TerminalProfileEntity
 import io.github.lordofpolls.shellwave.core.net.parseMacAddress
-import io.github.lordofpolls.shellwave.feature.keys.credentialLabel
+import io.github.lordofpolls.shellwave.core.db.entities.credentialLabel
+import io.github.lordofpolls.shellwave.core.db.entities.isSshKey
 import io.github.lordofpolls.shellwave.feature.keys.keyDescription
+import io.github.lordofpolls.shellwave.feature.keys.rememberHardwareLevels
+import io.github.lordofpolls.shellwave.ssh.HardwareKeyLevel
 import io.github.lordofpolls.shellwave.feature.home.nextGroupColor
 import io.github.lordofpolls.shellwave.feature.settings.ColorSchemeFields
 import io.github.lordofpolls.shellwave.feature.settings.SettingsRadioGroup
@@ -176,6 +179,7 @@ fun AddEditHostScreen(
     }
     val storedKeysOrNull by credentialDao.observeAll().collectAsState<List<CredentialEntity>, List<CredentialEntity>?>(initial = null)
     val storedKeys = storedKeysOrNull.orEmpty()
+    val hardwareLevels = rememberHardwareLevels(storedKeys)
     var storedKeyId by rememberFormState<Long?>(existing?.id) { null }
     var detectingMac by remember { mutableStateOf(false) }
     // Not saved: the override rows it edits are entities that can't be, so a restored editor
@@ -316,6 +320,7 @@ fun AddEditHostScreen(
                 CredentialType.PRIVATE_KEY ->
                     if (summary.hasStoredSecret) AuthKind.STORED_KEY else AuthKind.IMPORT_KEY
                 CredentialType.KEYBOARD_INTERACTIVE -> AuthKind.KEYBOARD_INTERACTIVE
+                CredentialType.HARDWARE_KEY -> AuthKind.STORED_KEY
             }
         if (kind == AuthKind.STORED_KEY) storedKeyId = credentialId
         authKind = kind
@@ -435,7 +440,8 @@ fun AddEditHostScreen(
         }
 
     val loginKeys = storedKeys.filter {
-        it.type == CredentialType.PRIVATE_KEY.name && it.secretCiphertext != null
+        (it.type == CredentialType.PRIVATE_KEY.name && it.secretCiphertext != null) ||
+                (it.type == CredentialType.HARDWARE_KEY.name && it.keystoreAlias != null)
     }
 
     @Composable
@@ -820,7 +826,7 @@ fun AddEditHostScreen(
                     AuthKind.STORED_KEY -> {
                         if (storedKeysOrNull != null && loginKeys.isEmpty()) {
                             DimText(
-                                if (storedKeys.any { it.type == CredentialType.PRIVATE_KEY.name }) {
+                                if (storedKeys.any { it.isSshKey() }) {
                                     "No keys that can sign in yet. Pick Import key or Generate key instead."
                                 } else {
                                     "No keys yet. Pick Import key or Generate key instead."
@@ -835,11 +841,13 @@ fun AddEditHostScreen(
                                     storedKeyId = key.id
                                 },
                                 modifier = Modifier.fillMaxWidth(),
-                            ) { KeyChoice(key) }
+                            ) { KeyChoice(key, hardwareLevels = hardwareLevels) }
                         }
                         loginKeys.firstOrNull { it.id == storedKeyId }?.let { key ->
-                            CertificateControls(key.publicKeyText)
-                            DimText("A certificate belongs to the key, so this applies to every host that uses it.")
+                            if (key.type == CredentialType.PRIVATE_KEY.name) {
+                                CertificateControls(key.publicKeyText)
+                                DimText("A certificate belongs to the key, so this applies to every host that uses it.")
+                            }
                         }
                     }
 
@@ -1010,7 +1018,7 @@ fun AddEditHostScreen(
                         onCheckedChange = { agentForwarding = it },
                     )
                     if (agentForwarding) {
-                        val privateKeys = storedKeys.filter { it.type == CredentialType.PRIVATE_KEY.name }
+                        val privateKeys = storedKeys.filter { it.isSshKey() }
                         Text("Keys to forward", style = MaterialTheme.typography.labelLarge)
                         privateKeys.forEach { key ->
                             val picked = key.id in agentKeyIds
@@ -1026,7 +1034,7 @@ fun AddEditHostScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Checkbox(checked = picked, onCheckedChange = null)
-                                KeyChoice(key, forwarded = true)
+                                KeyChoice(key, forwarded = true, hardwareLevels = hardwareLevels)
                             }
                         }
                         if (storedKeysOrNull != null) {
@@ -1236,11 +1244,11 @@ internal fun hostKeyLabel(hostLabel: String?): String? =
     hostLabel?.takeIf { it.isNotBlank() }?.let { "$it key" }
 
 @Composable
-private fun KeyChoice(key: CredentialEntity, forwarded: Boolean = false) {
+private fun KeyChoice(key: CredentialEntity, hardwareLevels: Map<String, HardwareKeyLevel?>, forwarded: Boolean = false) {
     Column(modifier = Modifier.padding(start = 8.dp)) {
         Text(credentialLabel(key), style = MaterialTheme.typography.titleSmall)
         Text(
-            keyDescription(key, forwarded),
+            keyDescription(key, forwarded, hardwareLevels),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )

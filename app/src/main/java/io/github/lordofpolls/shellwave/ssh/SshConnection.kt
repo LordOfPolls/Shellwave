@@ -107,7 +107,7 @@ open class SshConnection(
     private val onAgentForwardingRefused: () -> Unit = {},
 ) : TerminalOutput() {
 
-    private val ssh = SSHClient()
+    private val ssh = newSshClient()
     private var session: Session? = null
     @Volatile
     private var shell: Session.Shell? = null

@@ -2,6 +2,7 @@ package io.github.lordofpolls.shellwave.core.db.entities
 
 import androidx.room.Entity
 import androidx.room.PrimaryKey
+import io.github.lordofpolls.shellwave.core.crypto.CredentialType
 
 /**
  * Keyboard-interactive stores nothing; the server prompts live at connect time.
@@ -55,3 +56,9 @@ data class CredentialEntity(
         return result
     }
 }
+
+internal fun credentialLabel(entity: CredentialEntity): String =
+    entity.label ?: "${entity.type.lowercase().replace('_', ' ')} credential #${entity.id}"
+
+internal fun CredentialEntity.isSshKey(): Boolean =
+    type == CredentialType.PRIVATE_KEY.name || type == CredentialType.HARDWARE_KEY.name

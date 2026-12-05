@@ -4,8 +4,11 @@ import android.security.keystore.UserNotAuthenticatedException
 import androidx.fragment.app.FragmentActivity
 import io.github.lordofpolls.shellwave.core.db.dao.CredentialDao
 import io.github.lordofpolls.shellwave.core.db.entities.CredentialEntity
+import io.github.lordofpolls.shellwave.core.db.entities.credentialLabel
 import io.github.lordofpolls.shellwave.ssh.AuthMethod
 import io.github.lordofpolls.shellwave.ssh.KeyboardInteractiveGate
+import io.github.lordofpolls.shellwave.ssh.deleteHardwareKey
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import javax.inject.Inject
@@ -16,8 +19,11 @@ import javax.inject.Singleton
  * leaves the secret behind. Keyboard-interactive has none by design and is always ready.
  */
 private fun CredentialEntity.hasSealedSecret(): Boolean =
-    CredentialType.valueOf(type) == CredentialType.KEYBOARD_INTERACTIVE ||
-            (keystoreAlias != null && secretIv != null && secretCiphertext != null)
+    when (CredentialType.valueOf(type)) {
+        CredentialType.KEYBOARD_INTERACTIVE -> true
+        CredentialType.HARDWARE_KEY -> keystoreAlias != null
+        CredentialType.PASSWORD, CredentialType.PRIVATE_KEY -> keystoreAlias != null && secretIv != null && secretCiphertext != null
+    }
 
 /**
  * The one place that turns a CredentialEntity row into a live [AuthMethod] and back, so host and
@@ -121,6 +127,28 @@ constructor(
         )
     }
 
+    suspend fun storeHardwareKey(alias: String, publicKeyText: String, label: String?): Long =
+        try {
+            credentialDao.insert(
+                CredentialEntity(
+                    type = CredentialType.HARDWARE_KEY.name,
+                    label = label,
+                    keystoreAlias = alias,
+                    secretIv = null,
+                    secretCiphertext = null,
+                    passphraseIv = null,
+                    passphraseCiphertext = null,
+                    publicKeyText = publicKeyText,
+                    createdAt = System.currentTimeMillis(),
+                ),
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            deleteHardwareKey(alias)
+            throw e
+        }
+
     /** No secret to seal - the server prompts live at connect time via [KeyboardInteractiveGate]. */
     suspend fun storeKeyboardInteractive(label: String?): Long =
         credentialDao.insert(
@@ -161,6 +189,12 @@ constructor(
         // Before the `!!`s below, which a secret-less imported row would otherwise turn into a bare
         // NPE at connect time.
         if (!credential.hasSealedSecret()) {
+            if (credential.type == CredentialType.HARDWARE_KEY.name) {
+                error(
+                    "The hardware key \"${credentialLabel(credential)}\" was tied to another phone's hardware and can't be moved. " +
+                            "Delete it and generate a new one.",
+                )
+            }
             error(
                 "This credential has no stored secret - it came from an imported configuration. " +
                         "Edit the host and enter its password or key again.",
@@ -200,6 +234,9 @@ constructor(
             CredentialType.KEYBOARD_INTERACTIVE -> AuthMethod.KeyboardInteractive(
                 keyboardInteractiveGate.newProvider()
             )
+
+            CredentialType.HARDWARE_KEY ->
+                AuthMethod.HardwareKey(credential.keystoreAlias!!, credentialLabel(credential))
         }
     }
 

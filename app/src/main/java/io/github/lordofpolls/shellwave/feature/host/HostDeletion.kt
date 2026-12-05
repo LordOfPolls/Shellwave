@@ -1,6 +1,6 @@
 package io.github.lordofpolls.shellwave.feature.host
 
-import io.github.lordofpolls.shellwave.core.crypto.CredentialType
+import io.github.lordofpolls.shellwave.core.db.entities.isSshKey
 import io.github.lordofpolls.shellwave.core.db.dao.CredentialDao
 import io.github.lordofpolls.shellwave.core.db.dao.HostDao
 import io.github.lordofpolls.shellwave.core.db.entities.HostEntity
@@ -37,7 +37,7 @@ suspend fun deleteHostWithCleanup(
         // selected for forwarding, so deleting a host must not destroy it. Keeping it is also what
         // stops a future agent key selection from dangling.
         credentialDao.getById(host.credentialId)
-            ?.takeIf { it.type != CredentialType.PRIVATE_KEY.name }
+            ?.takeIf { !it.isSshKey() }
             ?.let { credentialDao.delete(it) }
     }
     return null

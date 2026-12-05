@@ -12,5 +12,7 @@ sealed class AuthMethod {
         val certificate: String? = null,
     ) : AuthMethod()
 
+    data class HardwareKey(val alias: String, val label: String) : AuthMethod()
+
     data class KeyboardInteractive(val provider: ChallengeResponseProvider) : AuthMethod()
 }
