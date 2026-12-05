@@ -111,3 +111,10 @@ val MIGRATION_10_11 =
             db.execSQL("ALTER TABLE hosts ADD COLUMN agentKeyIdsJson TEXT NOT NULL DEFAULT '[]'")
         }
     }
+
+val MIGRATION_11_12 =
+    object : Migration(11, 12) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL("ALTER TABLE credentials ADD COLUMN confirmEachSignature INTEGER NOT NULL DEFAULT 0")
+        }
+    }

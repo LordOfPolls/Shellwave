@@ -7,6 +7,8 @@ import io.github.lordofpolls.shellwave.core.db.entities.CredentialEntity
 import io.github.lordofpolls.shellwave.core.db.entities.credentialLabel
 import io.github.lordofpolls.shellwave.ssh.AuthMethod
 import io.github.lordofpolls.shellwave.ssh.KeyboardInteractiveGate
+import io.github.lordofpolls.shellwave.ssh.SignApproval
+import io.github.lordofpolls.shellwave.ssh.SignatureGate
 import io.github.lordofpolls.shellwave.ssh.deleteHardwareKey
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -40,6 +42,7 @@ constructor(
     private val credentialDao: CredentialDao,
     private val biometricGate: BiometricGate,
     private val keyboardInteractiveGate: KeyboardInteractiveGate,
+    private val signatureGate: SignatureGate,
 ) {
     /** [type]/[publicKeyText] only - no secret material, so this needs no [VaultCrypto]/biometric round trip. */
     data class CredentialSummary(
@@ -228,7 +231,7 @@ constructor(
                         null
                     }
                 resealOntoWindowedAliasIfDue(credential, pem, passphrase)
-                AuthMethod.PrivateKey(pem, passphrase, credential.certificate)
+                AuthMethod.PrivateKey(pem, passphrase, credential.certificate, signApprovalFor(credential))
             }
 
             CredentialType.KEYBOARD_INTERACTIVE -> AuthMethod.KeyboardInteractive(
@@ -236,9 +239,12 @@ constructor(
             )
 
             CredentialType.HARDWARE_KEY ->
-                AuthMethod.HardwareKey(credential.keystoreAlias!!, credentialLabel(credential))
+                AuthMethod.HardwareKey(credential.keystoreAlias!!, credentialLabel(credential), signApprovalFor(credential))
         }
     }
+
+    private fun signApprovalFor(credential: CredentialEntity): SignApproval? =
+        if (credential.confirmEachSignature) SignApproval(signatureGate, credentialLabel(credential)) else null
 
     suspend fun resolveAndStash(
         trigger: TriggerAuth,

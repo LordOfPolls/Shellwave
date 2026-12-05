@@ -6,6 +6,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import io.github.lordofpolls.shellwave.core.db.dao.CredentialDao
 import io.github.lordofpolls.shellwave.core.db.entities.CredentialEntity
 import io.github.lordofpolls.shellwave.ssh.KeyboardInteractiveGate
+import io.github.lordofpolls.shellwave.ssh.SignatureGate
 import io.github.lordofpolls.shellwave.ssh.hardwareKeyLevel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
@@ -25,6 +26,7 @@ private class ThrowingInsertDao : CredentialDao {
     override suspend fun update(credential: CredentialEntity) = Unit
     override suspend fun setCertificate(id: Long, certificate: String?) = Unit
     override suspend fun setLabel(id: Long, label: String?) = Unit
+    override suspend fun setConfirmEachSignature(id: Long, on: Boolean) = Unit
     override suspend fun delete(credential: CredentialEntity) = Unit
 }
 
@@ -42,7 +44,7 @@ class StoreHardwareKeyTest {
             )
         }.generateKeyPair()
         assertNotNull(hardwareKeyLevel(alias))
-        val vault = CredentialVault(VaultCrypto(), ThrowingInsertDao(), BiometricGate(), KeyboardInteractiveGate())
+        val vault = CredentialVault(VaultCrypto(), ThrowingInsertDao(), BiometricGate(), KeyboardInteractiveGate(), SignatureGate())
 
         assertThrows(IllegalStateException::class.java) {
             runBlocking { vault.storeHardwareKey(alias, "ecdsa-sha2-nistp256 AAAA k", "k") }

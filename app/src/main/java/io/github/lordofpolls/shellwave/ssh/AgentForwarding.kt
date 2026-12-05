@@ -46,17 +46,27 @@ private const val RSA_SHA2_512 = 4L
 private fun failurePayload() = byteArrayOf(FAILURE)
 
 /** Holds parsed key objects only, so no PEM outlives the resolve step. */
-internal class AgentKey(val privateKey: PrivateKey, val publicKey: PublicKey, val label: String) {
+internal class AgentKey(
+    val privateKey: PrivateKey,
+    val publicKey: PublicKey,
+    val label: String,
+    val signApproval: SignApproval? = null,
+) {
     val blob: ByteArray = Buffer.PlainBuffer().putPublicKey(publicKey).compactData
     val keyType: KeyType = KeyType.fromKey(publicKey)
 }
 
 /** Total: any failure, including malformed input, comes back as `SSH_AGENT_FAILURE`. */
-internal fun answerAgentRequest(request: ByteArray, keys: List<AgentKey>, config: Config): ByteArray =
+internal fun answerAgentRequest(
+    request: ByteArray,
+    keys: List<AgentKey>,
+    config: Config,
+    confirm: (AgentKey) -> SignRefusal? = { null },
+): ByteArray =
     try {
         when (request.firstOrNull()) {
             REQUEST_IDENTITIES -> identitiesAnswer(keys)
-            SIGN_REQUEST -> signResponse(request, keys, config)
+            SIGN_REQUEST -> signResponse(request, keys, config, confirm)
             else -> failurePayload()
         }
     } catch (e: Exception) {
@@ -70,7 +80,12 @@ private fun identitiesAnswer(keys: List<AgentKey>): ByteArray {
     return out.compactData
 }
 
-private fun signResponse(request: ByteArray, keys: List<AgentKey>, config: Config): ByteArray {
+private fun signResponse(
+    request: ByteArray,
+    keys: List<AgentKey>,
+    config: Config,
+    confirm: (AgentKey) -> SignRefusal?,
+): ByteArray {
     val buf = Buffer.PlainBuffer(request)
     buf.readByte()
     val requestedBlob = buf.readStringAsBytes()
@@ -83,6 +98,8 @@ private fun signResponse(request: ByteArray, keys: List<AgentKey>, config: Confi
     val algorithm = signatureAlgorithm(key, flags) ?: return failurePayload()
     val keyAlgorithm = Factory.Named.Util.create(config.keyAlgorithms, algorithm) ?: return failurePayload()
     if (keyAlgorithm.keyFormat != key.keyType) return failurePayload()
+
+    if (confirm(key) != null) return failurePayload()
 
     val signature = keyAlgorithm.newSignature()
     signature.initSign(key.privateKey)
@@ -132,11 +149,17 @@ internal fun writeAgentFrame(output: OutputStream, payload: ByteArray) {
  * here would crash the app from a coroutine nothing supervises, so every [Exception] ends in a
  * best-effort `SSH_AGENT_FAILURE` instead.
  */
-internal fun serveAgent(input: InputStream, output: OutputStream, keys: List<AgentKey>, config: Config) {
+internal fun serveAgent(
+    input: InputStream,
+    output: OutputStream,
+    keys: List<AgentKey>,
+    config: Config,
+    confirm: (AgentKey) -> SignRefusal? = { null },
+) {
     try {
         while (true) {
             val request = readAgentFrame(input) ?: return
-            writeAgentFrame(output, answerAgentRequest(request, keys, config))
+            writeAgentFrame(output, answerAgentRequest(request, keys, config, confirm))
         }
     } catch (e: Exception) {
         if (e !is EOFException) Log.d(LOG_TAG, "agent channel ended: ${e.javaClass.simpleName}")

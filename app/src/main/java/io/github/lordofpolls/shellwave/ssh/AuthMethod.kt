@@ -10,9 +10,14 @@ sealed class AuthMethod {
         val passphrase: String?,
         /** The `-cert.pub` text alongside this key, if any - see `SshAuth.authenticate`. */
         val certificate: String? = null,
+        val signApproval: SignApproval? = null,
     ) : AuthMethod()
 
-    data class HardwareKey(val alias: String, val label: String) : AuthMethod()
+    data class HardwareKey(
+        val alias: String,
+        val label: String,
+        val signApproval: SignApproval? = null,
+    ) : AuthMethod()
 
     data class KeyboardInteractive(val provider: ChallengeResponseProvider) : AuthMethod()
 }

@@ -23,6 +23,15 @@ private const val SSHJ_EXHAUSTED_MESSAGE = "Exhausted available authentication m
  * phrasing would cost the diagnosis.
  */
 internal fun describeConnectFailure(e: Throwable, authMethod: AuthMethod): String =
+    when (e.signRefusal()) {
+        SignRefusal.NO_SCREEN -> "Signing in needs your fingerprint and Shellwave wasn't on screen to ask."
+        SignRefusal.DECLINED -> "You refused the signature."
+        SignRefusal.TIMED_OUT -> "The fingerprint prompt timed out."
+        SignRefusal.CANCELLED -> "The fingerprint prompt was cancelled."
+        null -> describeOtherFailure(e, authMethod)
+    }
+
+private fun describeOtherFailure(e: Throwable, authMethod: AuthMethod): String =
     when {
         e is UserAuthException && e.message == SSHJ_EXHAUSTED_MESSAGE ->
             when (authMethod) {

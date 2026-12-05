@@ -40,6 +40,7 @@ internal fun connectAndAuthenticate(
     username: String,
     authMethod: AuthMethod,
     hostKeyVerifier: HostKeyVerifier,
+    signTarget: SignTarget,
 ) {
     ssh.addHostKeyVerifier(hostKeyVerifier)
     // Must be set before connect(); sshj starts the keepalive thread right after KEX, inside
@@ -47,7 +48,7 @@ internal fun connectAndAuthenticate(
     ssh.connection.keepAlive.keepAliveInterval = KEEPALIVE_INTERVAL_SECONDS
     ssh.transport.timeoutMs = KEX_TIMEOUT_MS
     ssh.connect(host, port)
-    authenticate(ssh, username, authMethod)
+    authenticate(ssh, username, authMethod, signTarget)
 }
 
 /**
@@ -61,20 +62,24 @@ internal fun connectViaAndAuthenticate(
     username: String,
     authMethod: AuthMethod,
     hostKeyVerifier: HostKeyVerifier,
+    signTarget: SignTarget,
 ) {
     ssh.addHostKeyVerifier(hostKeyVerifier)
     ssh.connection.keepAlive.keepAliveInterval = KEEPALIVE_INTERVAL_SECONDS
     ssh.transport.timeoutMs = KEX_TIMEOUT_MS
     ssh.connectVia(directConnection)
-    authenticate(ssh, username, authMethod)
+    authenticate(ssh, username, authMethod, signTarget)
 }
 
 /** Shared by [connectAndAuthenticate] and [connectViaAndAuthenticate] so the two cannot drift. */
-private fun authenticate(ssh: SSHClient, username: String, authMethod: AuthMethod) {
+private fun authenticate(ssh: SSHClient, username: String, authMethod: AuthMethod, signTarget: SignTarget) {
     when (authMethod) {
         is AuthMethod.Password -> ssh.authPassword(username, authMethod.password)
-        is AuthMethod.PrivateKey -> ssh.authPublickey(username, keyProviderFor(authMethod))
-        is AuthMethod.HardwareKey -> ssh.authPublickey(username, keyProviderFor(authMethod))
+        // Gated here and not in keyProviderFor: agentKeyFrom reads the private key eagerly at resolve time.
+        is AuthMethod.PrivateKey ->
+            ssh.authPublickey(username, keyProviderFor(authMethod).gatedBy(authMethod.signApproval, signTarget))
+        is AuthMethod.HardwareKey ->
+            ssh.authPublickey(username, keyProviderFor(authMethod).gatedBy(authMethod.signApproval, signTarget))
         // TODO: this path is broken. sshj throws NullPointerException inside `UserAuthImpl.handle`
         // and reports it as "Exhausted available authentication methods". Reproduces identically on
         // an unoptimized debug build, so it is not R8. Not yet root-caused past that.

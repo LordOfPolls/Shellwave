@@ -32,6 +32,16 @@ class ConnectFailureTest {
     }
 
     @Test
+    fun signatureRefusal_beatsExhaustedMethods() {
+        val exhausted = UserAuthException(
+            "Exhausted available authentication methods",
+            UserAuthException("no", SignatureRefused(SignRefusal.DECLINED)),
+        )
+
+        assertEquals("You refused the signature.", describeConnectFailure(exhausted, key))
+    }
+
+    @Test
     fun exhaustedMethods_namesTheCredentialUsed() {
         val exhausted = UserAuthException("Exhausted available authentication methods")
 

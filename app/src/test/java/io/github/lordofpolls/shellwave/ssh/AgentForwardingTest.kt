@@ -96,6 +96,32 @@ class AgentForwardingTest {
         assertArrayEquals(byteArrayOf(0, 0, 0, 1, 5), out.toByteArray())
     }
 
+    private fun signWith(request: ByteArray, confirm: (AgentKey) -> SignRefusal?) =
+        answerAgentRequest(request, keys, config, confirm)
+
+    @Test
+    fun refusedSignRequestIsFailureWithNoSignature() {
+        assertArrayEquals(failure, signWith(signRequest(ed25519.blob, 0)) { SignRefusal.DECLINED })
+    }
+
+    @Test
+    fun confirmIsCalledOncePerValidSignRequest() {
+        var calls = 0
+        val response = signWith(signRequest(ed25519.blob, 0)) { calls++; null }
+        assertEquals(14, response[0].toInt())
+        assertEquals(1, calls)
+    }
+
+    @Test
+    fun confirmIsNotCalledForIdentitiesUnknownBlobOrBadFlags() {
+        var calls = 0
+        val count = { _: AgentKey -> calls++; null }
+        signWith(byteArrayOf(11), count)
+        signWith(signRequest(newKey("Ed25519", "other").blob, 0), count)
+        signWith(signRequest(ed25519.blob, 1), count)
+        assertEquals(0, calls)
+    }
+
     @Test
     fun unknownMessageTypeIsFailure() {
         assertArrayEquals(failure, answer(byteArrayOf(17)))

@@ -31,6 +31,9 @@ interface CredentialDao {
     @Query("UPDATE credentials SET label = :label WHERE id = :id")
     suspend fun setLabel(id: Long, label: String?)
 
+    @Query("UPDATE credentials SET confirmEachSignature = :on WHERE id = :id")
+    suspend fun setConfirmEachSignature(id: Long, on: Boolean)
+
     @Delete
     suspend fun delete(credential: CredentialEntity)
 }

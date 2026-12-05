@@ -24,6 +24,7 @@ data class CredentialEntity(
     val createdAt: Long,
     /** The `-cert.pub` text alongside a private key, if the user picked one - not secret, so plain text, not through the vault. */
     val certificate: String? = null,
+    val confirmEachSignature: Boolean = false,
 ) {
     override fun equals(other: Any?): Boolean {
         if (this === other) return true
@@ -38,7 +39,8 @@ data class CredentialEntity(
                 passphraseCiphertext.contentEquals(other.passphraseCiphertext) &&
                 publicKeyText == other.publicKeyText &&
                 createdAt == other.createdAt &&
-                certificate == other.certificate
+                certificate == other.certificate &&
+                confirmEachSignature == other.confirmEachSignature
     }
 
     override fun hashCode(): Int {
@@ -53,6 +55,7 @@ data class CredentialEntity(
         result = 31 * result + (publicKeyText?.hashCode() ?: 0)
         result = 31 * result + createdAt.hashCode()
         result = 31 * result + (certificate?.hashCode() ?: 0)
+        result = 31 * result + confirmEachSignature.hashCode()
         return result
     }
 }

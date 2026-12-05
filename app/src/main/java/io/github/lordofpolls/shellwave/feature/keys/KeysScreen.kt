@@ -67,7 +67,12 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.biometric.BiometricManager
+import androidx.biometric.BiometricManager.Authenticators.BIOMETRIC_STRONG
 import androidx.fragment.app.FragmentActivity
+import io.github.lordofpolls.shellwave.core.crypto.BiometricAuthException
+import io.github.lordofpolls.shellwave.core.crypto.BiometricGate
+import io.github.lordofpolls.shellwave.core.crypto.isBiometricCancellation
 import io.github.lordofpolls.shellwave.core.crypto.CredentialVault
 import io.github.lordofpolls.shellwave.core.db.dao.CredentialDao
 import io.github.lordofpolls.shellwave.core.db.dao.HostDao
@@ -107,6 +112,7 @@ fun KeysScreen(
     credentialDao: CredentialDao,
     credentialVault: CredentialVault,
     hostDao: HostDao,
+    biometricGate: BiometricGate,
     modifier: Modifier = Modifier,
 ) {
     val activity = LocalActivity.current as FragmentActivity
@@ -201,6 +207,11 @@ fun KeysScreen(
                                         putExtra(Intent.EXTRA_TEXT, it)
                                     }
                                     activity.startActivity(Intent.createChooser(send, null))
+                                }
+                            },
+                            onConfirmEachSignature = { on ->
+                                scope.launch {
+                                    message = setConfirmEachSignature(key, on, activity, biometricGate, credentialDao)
                                 }
                             },
                             onRename = { message = null; renamingId = key.id },
@@ -434,6 +445,28 @@ fun KeysScreen(
     }
 }
 
+private suspend fun setConfirmEachSignature(
+    key: CredentialEntity,
+    on: Boolean,
+    activity: FragmentActivity,
+    biometricGate: BiometricGate,
+    credentialDao: CredentialDao,
+): String? {
+    val available = BiometricManager.from(activity).canAuthenticate(BIOMETRIC_STRONG)
+    if (on && available != BiometricManager.BIOMETRIC_SUCCESS) return "Set up a fingerprint first."
+    val nothingToAsk = available == BiometricManager.BIOMETRIC_ERROR_NONE_ENROLLED ||
+        available == BiometricManager.BIOMETRIC_ERROR_NO_HARDWARE
+    if (!on && !nothingToAsk) {
+        try {
+            biometricGate.authenticate(activity, "Turn off confirmation for ${credentialLabel(key)}?")
+        } catch (e: BiometricAuthException) {
+            return if (e.isBiometricCancellation()) null else e.message
+        }
+    }
+    return runCatching { credentialDao.setConfirmEachSignature(key.id, on) }
+        .exceptionOrNull()?.let { "Couldn't change ${credentialLabel(key)}." }
+}
+
 @Composable
 private fun KeyCard(
     key: CredentialEntity,
@@ -441,6 +474,7 @@ private fun KeyCard(
     hardwareLevels: Map<String, HardwareKeyLevel?>,
     onCopy: () -> Unit,
     onShare: () -> Unit,
+    onConfirmEachSignature: (Boolean) -> Unit,
     onRename: () -> Unit,
     onDelete: () -> Unit,
 ) {
@@ -476,6 +510,12 @@ private fun KeyCard(
                 HorizontalDivider()
                 FingerprintBlock(fingerprint = fingerprint)
             }
+            SettingsSwitch(
+                title = "Confirm each signature",
+                description = "Shellwave asks for your fingerprint every time this key signs, including through agent forwarding. Applies to new connections.",
+                checked = key.confirmEachSignature,
+                onCheckedChange = onConfirmEachSignature,
+            )
             Row {
                 TextButton(
                     onClick = onCopy,

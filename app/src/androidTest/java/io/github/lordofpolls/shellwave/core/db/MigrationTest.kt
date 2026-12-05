@@ -360,6 +360,28 @@ class MigrationTest {
         }
     }
 
+    @Test
+    fun migrate11To12LeavesConfirmEachSignatureOffForExistingKeys() {
+        helper.createDatabase(TEST_DB, 11).use { db ->
+            val values =
+                ContentValues().apply {
+                    put("type", "PRIVATE_KEY")
+                    put("label", "laptop")
+                    put("createdAt", 1000L)
+                }
+            db.insert("credentials", android.database.sqlite.SQLiteDatabase.CONFLICT_FAIL, values)
+        }
+
+        val migrated = helper.runMigrationsAndValidate(TEST_DB, 12, true, MIGRATION_11_12)
+
+        migrated.query("SELECT label, confirmEachSignature FROM credentials").use { cursor ->
+            assertEquals(1, cursor.count)
+            assertEquals(true, cursor.moveToFirst())
+            assertEquals("laptop", cursor.getString(cursor.getColumnIndexOrThrow("label")))
+            assertEquals(0, cursor.getInt(cursor.getColumnIndexOrThrow("confirmEachSignature")))
+        }
+    }
+
     companion object {
         private const val TEST_DB = "migration-test"
     }

@@ -116,9 +116,8 @@ constructor(
      * synchronously by [BackgroundKnownHostsVerifier]. Callers with no foreground UI call this, never
      * [runCapture].
      *
-     * The keyboard-interactive refusal applies to every hop, jump hosts included, and is checked before
-     * anything is connected - a bastion needing a prompt is exactly as unanswerable as the target
-     * needing one, and finding out on hop 2 would mean hanging mid-chain.
+     * The keyboard-interactive and per-signature-confirmation refusals apply to every hop, jump hosts
+     * included, and are checked before anything is connected - see [backgroundRefusal].
      *
      * It never forwards an agent: it takes no keys and dials a client with no agent opener, so there
      * is no refusal to write.
@@ -132,15 +131,8 @@ constructor(
         command: String,
         hops: List<ProxyHop> = emptyList(),
     ): CaptureResult {
-        if (authMethod is AuthMethod.KeyboardInteractive || hops.any { it.authMethod is AuthMethod.KeyboardInteractive }) {
-            return CaptureResult(
-                "",
-                "",
-                false,
-                false,
-                null,
-                error = "\"$runLabel\" needs a prompt (keyboard-interactive/2FA) only the app can answer - open Shellwave to run it.",
-            )
+        backgroundRefusal(runLabel, authMethod, hops)?.let {
+            return CaptureResult("", "", false, false, null, error = it)
         }
         val knownHosts = BackgroundKnownHostsVerifier(File(context.filesDir, KNOWN_HOSTS_FILE_NAME))
         return connectExecCapture(hostname, port, username, authMethod, command, knownHosts, hops)
@@ -216,6 +208,21 @@ constructor(
                 runCatching { chainResources.disconnect() }
             }
         }
+}
+
+/**
+ * Structural, so it applies even if the app happens to be on screen: a trigger run never answers a
+ * prompt. Covers every hop, since finding out on hop 2 would mean hanging mid-chain.
+ */
+internal fun backgroundRefusal(runLabel: String, authMethod: AuthMethod, hops: List<ProxyHop>): String? {
+    val methods = listOf(authMethod) + hops.map { it.authMethod }
+    return when {
+        methods.any { it is AuthMethod.KeyboardInteractive } ->
+            "\"$runLabel\" needs a prompt (keyboard-interactive/2FA) only the app can answer - open Shellwave to run it."
+        signApprovalsOf(authMethod, hops).isNotEmpty() ->
+            "\"$runLabel\" uses a key that asks for your fingerprint on every signature - open Shellwave and connect manually."
+        else -> null
+    }
 }
 
 /**

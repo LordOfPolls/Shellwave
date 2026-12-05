@@ -117,6 +117,8 @@ open class SshConnection(
     @Volatile
     private var agentKeys: List<AgentKey> = emptyList()
     @Volatile
+    private var agentHost = ""
+    @Volatile
     private var agentOpener: AgentChannelOpener? = null
     private val agentJobs = ConcurrentHashMap.newKeySet<Job>()
     private val agentChannels = ConcurrentHashMap.newKeySet<AgentChannel>()
@@ -278,7 +280,8 @@ open class SshConnection(
                 port,
                 username,
                 authMethod,
-                hostKeyVerifier
+                hostKeyVerifier,
+                signOwner = this@SshConnection
             )
 
             // Everything below runs on an authenticated transport nobody else owns yet. A failure here
@@ -292,7 +295,7 @@ open class SshConnection(
                     }
                 session = newSession
                 newSession.allocatePTY("xterm-256color", cols, rows, 0, 0, emptyMap())
-                if (newSession is AgentForwardingSession) offerAgent(newSession, agentKeys.toList())
+                if (newSession is AgentForwardingSession) offerAgent(newSession, agentKeys.toList(), host)
                 val newShell = newSession.startShell()
                 shell = newShell
 
@@ -358,8 +361,9 @@ open class SshConnection(
     // The opener is attached before the request so a channel the server opens straight after
     // accepting cannot arrive unhandled. `closing` is rechecked after attaching because a
     // disconnect() that ran before agentOpener was set had nothing to forget.
-    private fun offerAgent(forwarding: AgentForwardingSession, keys: List<AgentKey>) {
+    private fun offerAgent(forwarding: AgentForwardingSession, keys: List<AgentKey>, host: String) {
         agentKeys = keys
+        agentHost = host
         val opener = AgentChannelOpener(ssh.connection, ::serveAgentChannel)
         agentOpener = opener
         ssh.connection.attach(opener)
@@ -391,7 +395,7 @@ open class SshConnection(
         // watchdog that closes the channel.
         val job = scope.launch(Dispatchers.IO) {
             try {
-                serveAgent(channel.inputStream, channel.outputStream, keys, ssh.transport.config)
+                serveAgent(channel.inputStream, channel.outputStream, keys, ssh.transport.config, ::confirmAgentSignature)
             } finally {
                 agentChannels.remove(channel)
                 // After teardown, endAgentForwarding() has already queued this channel's close.
@@ -400,6 +404,20 @@ open class SshConnection(
         }
         agentJobs.add(job)
         job.invokeOnCompletion { agentJobs.remove(job) }
+    }
+
+    private fun confirmAgentSignature(key: AgentKey): SignRefusal? {
+        val approval = key.signApproval ?: return null
+        if (agentKeys.isEmpty()) return SignRefusal.CANCELLED
+        return approval.gate.confirm(
+            this,
+            SignPrompt(
+                "$agentHost wants to use ${key.label}",
+                "Forwarded SSH agent",
+                "A program on that host asked to sign. This could log in somewhere else or sign data such as a git commit. Approve only if you just ran ssh or git there.",
+                "Refuse",
+            ),
+        )
     }
 
     // Forget before cancelling, or a channel can arrive mid-teardown and start a loop nothing will
@@ -412,7 +430,9 @@ open class SshConnection(
     private fun endAgentForwarding() {
         agentOpener?.let { runCatching { ssh.connection.forget(it) } }
         agentOpener = null
+        val gate = agentKeys.firstNotNullOfOrNull { it.signApproval }?.gate
         agentKeys = emptyList()
+        gate?.cancel(this)
         agentJobs.forEach { it.cancel() }
         agentChannels.toList().also { agentChannels.clear() }.forEach { channel ->
             runCatching { channel.inputStream.close() }

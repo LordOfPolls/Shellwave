@@ -4,6 +4,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import io.github.lordofpolls.shellwave.core.db.dao.CredentialDao
 import io.github.lordofpolls.shellwave.core.db.entities.CredentialEntity
 import io.github.lordofpolls.shellwave.ssh.KeyboardInteractiveGate
+import io.github.lordofpolls.shellwave.ssh.SignatureGate
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
@@ -36,6 +37,10 @@ private class FakeCredentialDao : CredentialDao {
 
     override suspend fun setLabel(id: Long, label: String?) {
         rows[id]?.let { rows[id] = it.copy(label = label) }
+    }
+
+    override suspend fun setConfirmEachSignature(id: Long, on: Boolean) {
+        rows[id]?.let { rows[id] = it.copy(confirmEachSignature = on) }
     }
 
     override suspend fun delete(credential: CredentialEntity) {
@@ -75,7 +80,7 @@ class CredentialVaultResolveTest {
                 ),
             )
         }
-        val vault = CredentialVault(vaultCrypto, dao, BiometricGate(), KeyboardInteractiveGate())
+        val vault = CredentialVault(vaultCrypto, dao, BiometricGate(), KeyboardInteractiveGate(), SignatureGate())
 
         // A background trigger always passes activity = null (ScriptTriggerService's own contract) -
         // this must refuse immediately rather than block on a BiometricPrompt with no Activity to
@@ -106,7 +111,7 @@ class CredentialVaultResolveTest {
     fun resolve_hardwareKey_returnsItsAliasWithoutAnActivity() {
         val dao = FakeCredentialDao()
         val id = runBlocking { dao.insert(hardwareKeyRow("ssh_hw_abc")) }
-        val vault = CredentialVault(VaultCrypto(), dao, BiometricGate(), KeyboardInteractiveGate())
+        val vault = CredentialVault(VaultCrypto(), dao, BiometricGate(), KeyboardInteractiveGate(), SignatureGate())
 
         val auth = runBlocking { vault.resolve(id, activity = null) }
 
@@ -117,7 +122,7 @@ class CredentialVaultResolveTest {
     fun resolve_importedHardwareKey_saysItCannotBeMoved() {
         val dao = FakeCredentialDao()
         val id = runBlocking { dao.insert(hardwareKeyRow(null)) }
-        val vault = CredentialVault(VaultCrypto(), dao, BiometricGate(), KeyboardInteractiveGate())
+        val vault = CredentialVault(VaultCrypto(), dao, BiometricGate(), KeyboardInteractiveGate(), SignatureGate())
 
         val thrown = assertThrows(IllegalStateException::class.java) {
             runBlocking { vault.resolve(id, activity = null) }

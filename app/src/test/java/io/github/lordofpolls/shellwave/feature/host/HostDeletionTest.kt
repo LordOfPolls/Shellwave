@@ -51,6 +51,7 @@ private class FakeCredentialDao(private val credentials: MutableMap<Long, Creden
     override suspend fun update(credential: CredentialEntity) = TODO()
     override suspend fun setCertificate(id: Long, certificate: String?) = TODO()
     override suspend fun setLabel(id: Long, label: String?) = TODO()
+    override suspend fun setConfirmEachSignature(id: Long, on: Boolean) = TODO()
     override suspend fun delete(credential: CredentialEntity) {
         deleted = credential
         credentials.remove(credential.id)

@@ -204,6 +204,8 @@ constructor(
         @Volatile var refusalNoticed: Boolean = false,
         // Per attempt, unlike refusalNoticed: the marker must follow what this connection got.
         @Volatile var agentRefused: Boolean = false,
+        // A refused signature the user caused (declined, timed out): retrying would only re-prompt.
+        @Volatile var signRefusedByUser: Boolean = false,
         @Volatile var backoffJob: Job? = null,
         // Set fresh by attemptConnect() on every (re)connect. effectiveColorScheme is what
         // SessionSummary publishes and what this entry's emulator colours were last set to;
@@ -318,6 +320,7 @@ constructor(
         entry.backoffJob?.cancel()
         entry.agentKeys = emptyList()
         entry.connection.disconnect()
+        signApprovalsOf(entry.spec.authMethod, entry.spec.proxyHops).firstOrNull()?.gate?.cancel(entry.connection)
         (entry.spec.authMethod as? AuthMethod.KeyboardInteractive)?.let {
             keyboardInteractiveGate.cancel(
                 it.provider
@@ -516,6 +519,7 @@ constructor(
         entry.status = SessionStatus.CONNECTING
         entry.error = null
         entry.agentRefused = false
+        entry.signRefusedByUser = false
         // A reconnect is a new connection, so its uptime starts over instead of counting through
         // the gap: see SessionSummary.connectedAtElapsedRealtime.
         entry.connectedAtElapsedRealtime = null
@@ -610,6 +614,8 @@ constructor(
                 if (entry.connectCounted.compareAndSet(false, true)) hostDao.countConnect(entry.spec.hostId)
             }
         } catch (e: Exception) {
+            val refusal = e.signRefusal()
+            entry.signRefusedByUser = refusal == SignRefusal.DECLINED || refusal == SignRefusal.TIMED_OUT
             val droppedKeys = !entry.connectedOnce && entry.agentKeys.isNotEmpty()
             if (droppedKeys) entry.agentKeys = emptyList()
             if (entry.generation.get() == myGeneration) {
@@ -675,6 +681,7 @@ constructor(
             attemptConnect(entry)
             if (entry.status == SessionStatus.CONNECTED) return
             if (entries[entry.id] !== entry) return
+            if (entry.signRefusedByUser) return
             if (entry.status != SessionStatus.RECONNECTING) {
                 // attemptConnect() failed outright (SessionStatus.FAILED) instead of dying via
                 // onDisconnected: keep retrying on the same backoff instead of stopping silently.

@@ -39,7 +39,7 @@ import io.github.lordofpolls.shellwave.core.db.entities.TerminalProfileEntity
         PortForwardEntity::class,
         GroupEntity::class,
     ],
-    version = 11,
+    version = 12,
     exportSchema = true,
 )
 abstract class ShellwaveDatabase : RoomDatabase() {

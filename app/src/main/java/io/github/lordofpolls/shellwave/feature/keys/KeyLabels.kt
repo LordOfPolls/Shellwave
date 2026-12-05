@@ -44,4 +44,5 @@ internal fun keyDescription(
             key.publicKeyText?.substringBefore(' ')
         },
         (if (forwarded) "Certificate not forwarded" else "Certificate").takeIf { key.certificate != null },
+        "Asks on every signature".takeIf { key.confirmEachSignature },
     ).joinToString(" · ")

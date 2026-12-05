@@ -41,12 +41,13 @@ private class ProxyChainFakeCredentialDao : CredentialDao {
     override suspend fun update(credential: CredentialEntity) = TODO()
     override suspend fun setCertificate(id: Long, certificate: String?) = TODO()
     override suspend fun setLabel(id: Long, label: String?) = TODO()
+    override suspend fun setConfirmEachSignature(id: Long, on: Boolean) = TODO()
     override suspend fun delete(credential: CredentialEntity) = TODO()
 }
 
 /** The real decrypt path needs Android Keystore, which JVM tests don't have. */
 private class ProxyChainFakeCredentialVault :
-    CredentialVault(VaultCrypto(), ProxyChainFakeCredentialDao(), BiometricGate(), KeyboardInteractiveGate()) {
+    CredentialVault(VaultCrypto(), ProxyChainFakeCredentialDao(), BiometricGate(), KeyboardInteractiveGate(), SignatureGate()) {
     override suspend fun resolve(
         credentialId: Long,
         activity: FragmentActivity?,
