@@ -1,0 +1,6 @@
+New:
+- Generate hardware-backed SSH keys in Android Keystore
+- Require biometric confirmation for each key signature
+
+Fixed:
+- Reseal only the sealed columns so concurrent key settings survive

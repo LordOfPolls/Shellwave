@@ -1,6 +1,20 @@
 # Changelog
 
 
+## 1.12.0 - 2026-12-06
+
+### New
+- Generate hardware-backed SSH keys in Android Keystore
+- Require biometric confirmation for each key signature
+
+### Fixed
+- Reseal only the sealed columns so concurrent key settings survive
+
+### Internal
+- Close stale issues and pull requests
+
+[Every commit in this release](https://github.com/LordOfPolls/Shellwave/compare/1.11.0...1.12.0)
+
 ## 1.11.0 - 2026-11-15
 
 ### New
