@@ -576,8 +576,11 @@ internal fun SessionTabBody(
         )
     }
 
+    // Paired with terminalEmulator so the size is re-sent once connected: resize() drops anything
+    // that arrives earlier, such as the keyboard opening while the session is still connecting.
     LaunchedEffect(summary.connection) {
-        snapshotFlow { measuredSize }.filterNotNull().debounce(150).collect { size ->
+        snapshotFlow { measuredSize to terminalEmulator }.debounce(150).collect { (size, _) ->
+            if (size == null) return@collect
             summary.connection.resize(size.cols, size.rows, size.cellWidthPx, size.cellHeightPx)
             sessionManager.updateSize(
                 sessionId,
