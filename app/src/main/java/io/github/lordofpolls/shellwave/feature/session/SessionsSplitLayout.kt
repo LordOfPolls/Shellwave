@@ -15,6 +15,8 @@ import androidx.compose.material3.adaptive.layout.ListDetailPaneScaffold
 import androidx.compose.material3.adaptive.navigation.ThreePaneScaffoldNavigator
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -24,6 +26,7 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import io.github.lordofpolls.shellwave.core.db.dao.KeyBarLayoutDao
 import io.github.lordofpolls.shellwave.core.db.dao.TerminalProfileDao
@@ -61,6 +64,7 @@ internal fun SessionsSplitLayout(
     searchController: TerminalSearchController,
     modifier: Modifier = Modifier,
 ) {
+    val pinchedFontSizes = remember { mutableStateMapOf<Long, TextUnit>() }
     Box(modifier = modifier) {
         val tabletop = posture as? FoldPosture.Tabletop
         if (tabletop != null) {
@@ -74,25 +78,29 @@ internal fun SessionsSplitLayout(
                 keyBarLayoutDao = keyBarLayoutDao,
                 fileTransferController = fileTransferController,
                 searchController = searchController,
+                pinchedFontSizes = pinchedFontSizes,
                 modifier = Modifier.fillMaxSize(),
             )
         } else if (isWide && fullWidthTerminal) {
             // Bypasses the scaffold rather than talking it into a Detail-only pane while
             // `isWide` stays true. Reachable only while `isWide`, so a narrow window cannot get
             // stuck.
-            SessionTabBody(
-                sessionId = selectedId,
-                sessionManager = sessionManager,
-                terminalProfile = terminalProfile,
-                terminalProfileDao = terminalProfileDao,
-                keyBarLayoutDao = keyBarLayoutDao,
-                fileTransferController = fileTransferController,
-                searchController = searchController,
-                showLayoutToggle = true,
-                fullWidthTerminal = fullWidthTerminal,
-                onToggleFullWidth = onToggleFullWidth,
-                modifier = Modifier.fillMaxSize()
-            )
+            key(selectedId) {
+                SessionTabBody(
+                    sessionId = selectedId,
+                    sessionManager = sessionManager,
+                    terminalProfile = terminalProfile,
+                    terminalProfileDao = terminalProfileDao,
+                    keyBarLayoutDao = keyBarLayoutDao,
+                    fileTransferController = fileTransferController,
+                    searchController = searchController,
+                    pinchedFontSizes = pinchedFontSizes,
+                    showLayoutToggle = true,
+                    fullWidthTerminal = fullWidthTerminal,
+                    onToggleFullWidth = onToggleFullWidth,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
         } else {
             ListDetailPaneScaffold(
                 directive = navigator.scaffoldDirective,
@@ -112,19 +120,22 @@ internal fun SessionsSplitLayout(
                 },
                 detailPane = {
                     AnimatedPane {
-                        SessionTabBody(
-                            sessionId = selectedId,
-                            sessionManager = sessionManager,
-                            terminalProfile = terminalProfile,
-                            terminalProfileDao = terminalProfileDao,
-                            keyBarLayoutDao = keyBarLayoutDao,
-                            fileTransferController = fileTransferController,
-                            searchController = searchController,
-                            showLayoutToggle = isWide,
-                            fullWidthTerminal = fullWidthTerminal,
-                            onToggleFullWidth = onToggleFullWidth,
-                            modifier = Modifier.fillMaxSize()
-                        )
+                        key(selectedId) {
+                            SessionTabBody(
+                                sessionId = selectedId,
+                                sessionManager = sessionManager,
+                                terminalProfile = terminalProfile,
+                                terminalProfileDao = terminalProfileDao,
+                                keyBarLayoutDao = keyBarLayoutDao,
+                                fileTransferController = fileTransferController,
+                                searchController = searchController,
+                                pinchedFontSizes = pinchedFontSizes,
+                                showLayoutToggle = isWide,
+                                fullWidthTerminal = fullWidthTerminal,
+                                onToggleFullWidth = onToggleFullWidth,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        }
                     }
                 },
             )
@@ -210,6 +221,7 @@ private fun TabletopSessionLayout(
     keyBarLayoutDao: KeyBarLayoutDao,
     fileTransferController: FileTransferController,
     searchController: TerminalSearchController,
+    pinchedFontSizes: MutableMap<Long, TextUnit>,
     modifier: Modifier = Modifier,
 ) {
     val density = LocalDensity.current
@@ -225,32 +237,38 @@ private fun TabletopSessionLayout(
         val hingeGap = with(density) { (localHingeBottomPx - localHingeTopPx).toDp() }
 
         if (terminalHeight > 0.dp) {
-            SessionTabBody(
-                sessionId = sessionId,
-                sessionManager = sessionManager,
-                terminalProfile = terminalProfile,
-                terminalProfileDao = terminalProfileDao,
-                keyBarLayoutDao = keyBarLayoutDao,
-                fileTransferController = fileTransferController,
-                searchController = searchController,
-                terminalHeight = terminalHeight,
-                preKeyBarGap = hingeGap,
-                modifier = Modifier.fillMaxSize(),
-            )
+            key(sessionId) {
+                SessionTabBody(
+                    sessionId = sessionId,
+                    sessionManager = sessionManager,
+                    terminalProfile = terminalProfile,
+                    terminalProfileDao = terminalProfileDao,
+                    keyBarLayoutDao = keyBarLayoutDao,
+                    fileTransferController = fileTransferController,
+                    searchController = searchController,
+                    pinchedFontSizes = pinchedFontSizes,
+                    terminalHeight = terminalHeight,
+                    preKeyBarGap = hingeGap,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
         } else {
             // Hinge at or above this layout's own top edge, e.g. mid fold-transition before the
             // first onGloballyPositioned lands. Fall back to the weighted split rather than hand
             // SessionTabBody a zero or negative height.
-            SessionTabBody(
-                sessionId = sessionId,
-                sessionManager = sessionManager,
-                terminalProfile = terminalProfile,
-                terminalProfileDao = terminalProfileDao,
-                keyBarLayoutDao = keyBarLayoutDao,
-                fileTransferController = fileTransferController,
-                searchController = searchController,
-                modifier = Modifier.fillMaxSize(),
-            )
+            key(sessionId) {
+                SessionTabBody(
+                    sessionId = sessionId,
+                    sessionManager = sessionManager,
+                    terminalProfile = terminalProfile,
+                    terminalProfileDao = terminalProfileDao,
+                    keyBarLayoutDao = keyBarLayoutDao,
+                    fileTransferController = fileTransferController,
+                    searchController = searchController,
+                    pinchedFontSizes = pinchedFontSizes,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
         }
     }
 }

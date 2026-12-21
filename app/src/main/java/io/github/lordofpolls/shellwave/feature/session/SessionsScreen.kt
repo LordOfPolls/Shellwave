@@ -35,6 +35,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
@@ -51,6 +52,7 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.termux.terminal.KeyHandler
@@ -72,7 +74,6 @@ import io.github.lordofpolls.shellwave.ssh.SshConnection
 import io.github.lordofpolls.shellwave.ssh.TerminalSize
 import io.github.lordofpolls.shellwave.terminal.DEFAULT_KEY_BAR_KEYS
 import io.github.lordofpolls.shellwave.terminal.DEFAULT_TERMINAL_PROFILE
-import io.github.lordofpolls.shellwave.terminal.DEFAULT_TERMINAL_TEXT_SIZE_SP
 import io.github.lordofpolls.shellwave.terminal.FONT_SIZE_SP_RANGE
 import io.github.lordofpolls.shellwave.terminal.KeyBar
 import io.github.lordofpolls.shellwave.terminal.LinkType
@@ -343,6 +344,10 @@ fun SessionsScreen(
  * One session's terminal and key bar. Reads live state from [sessionManager]; owns nothing that
  * would need saving across rotation.
  *
+ * Callers must wrap this in `key(sessionId)`: the emulator, scroll position, selection and latched
+ * modifiers are plain `remember` state, so without it a tab switch carries them into the next
+ * session. [pinchedFontSizes], by terminal profile id, is hoisted because zoom is shared across tabs.
+ *
  * [terminalHeight] and [preKeyBarGap] are tabletop posture's hook: the terminal is sized exactly
  * instead of sharing space via `weight(1f)`, and the gap reserves the hinge's occluded height. The
  * defaults reproduce the ordinary layout.
@@ -358,6 +363,7 @@ internal fun SessionTabBody(
     keyBarLayoutDao: KeyBarLayoutDao,
     fileTransferController: FileTransferController,
     searchController: TerminalSearchController,
+    pinchedFontSizes: MutableMap<Long, TextUnit>,
     modifier: Modifier = Modifier,
     terminalProfile: TerminalProfileEntity? = null,
     terminalHeight: Dp? = null,
@@ -431,9 +437,9 @@ internal fun SessionTabBody(
     var topRow by remember { mutableStateOf(0) }
     var scrollDragRemainderPx by remember { mutableStateOf(0f) }
 
-    var searchQuery by remember(sessionId) { mutableStateOf("") }
-    var searchMatches by remember(sessionId) { mutableStateOf(emptyList<TerminalMatch>()) }
-    var searchMatchIndex by remember(sessionId) { mutableIntStateOf(0) }
+    var searchQuery by remember { mutableStateOf("") }
+    var searchMatches by remember { mutableStateOf(emptyList<TerminalMatch>()) }
+    var searchMatchIndex by remember { mutableIntStateOf(0) }
 
     fun jumpToSearchMatch(index: Int) {
         val matches = searchMatches
@@ -445,10 +451,9 @@ internal fun SessionTabBody(
         topRow = externalRowAt(emulator, matches[clamped].row).coerceIn(-maxScrollback, 0)
     }
 
-    var fontSizeSp by remember { mutableStateOf(DEFAULT_TERMINAL_TEXT_SIZE_SP) }
-    // Keyed on the row's id alone, so a later settings edit doesn't stomp an in-progress
-    // pinch-to-resize.
-    LaunchedEffect(profileOrDefault.id) { fontSizeSp = profileOrDefault.fontSizeSp.sp }
+    val fontSizeSp = pinchedFontSizes[profileOrDefault.id] ?: profileOrDefault.fontSizeSp.sp
+    // terminalGestures keeps the first onPinch it is given, from before the profile has loaded.
+    val currentProfile by rememberUpdatedState(profileOrDefault)
 
     // Coordinates are the external row system, same as topRow.
     val selectionState = rememberTerminalSelectionState()
@@ -478,7 +483,7 @@ internal fun SessionTabBody(
     // keep yanking the view to a stale match. collectTerminalRows touches the emulator and must
     // stay on Main (see SshConnection's threading note); only the string search itself moves off
     // it.
-    LaunchedEffect(sessionId) {
+    LaunchedEffect(Unit) {
         snapshotFlow { frame.intValue }.sample(300).collect {
             if (!searchController.open || searchQuery.isEmpty()) return@collect
             val emulator = terminalEmulator ?: return@collect
@@ -536,14 +541,15 @@ internal fun SessionTabBody(
     }
 
     LaunchedEffect(summary.connection, summary.status) {
-        if (summary.status == SessionStatus.CONNECTED) {
-            terminalEmulator = summary.connection.emulatorOrNull
-            redrawRequests.trySend(Unit)
-        } else if (summary.status == SessionStatus.CONNECTING) {
+        if (summary.status == SessionStatus.CONNECTING) {
             // Fresh connection and emulator: drop the old buffer and anything pointing into it.
             terminalEmulator = null
             topRow = 0
             selectionState.clear()
+        } else {
+            // Not just CONNECTED: a dropped session still has a last screen to show.
+            terminalEmulator = summary.connection.emulatorOrNull
+            redrawRequests.trySend(Unit)
         }
     }
 
@@ -565,7 +571,7 @@ internal fun SessionTabBody(
     }
 
     // beginConnectIfNeeded no-ops after the first call, so recomposition calling it again is fine.
-    LaunchedEffect(sessionId) {
+    LaunchedEffect(Unit) {
         val first = snapshotFlow { measuredSize }.filterNotNull().first()
         sessionManager.beginConnectIfNeeded(
             sessionId,
@@ -738,7 +744,9 @@ internal fun SessionTabBody(
                             if (rows != 0) topRow = (topRow - rows).coerceIn(-maxScrollback, 0)
                         },
                         onPinch = { scale ->
-                            fontSizeSp = (fontSizeSp.value * scale).coerceIn(
+                            val current = pinchedFontSizes[currentProfile.id]?.value
+                                ?: currentProfile.fontSizeSp
+                            pinchedFontSizes[currentProfile.id] = (current * scale).coerceIn(
                                 FONT_SIZE_SP_RANGE.start,
                                 FONT_SIZE_SP_RANGE.endInclusive
                             ).sp
@@ -802,7 +810,7 @@ internal fun SessionTabBody(
                     resetKey = sessionId,
                     // Lambdas, not ::sendText: the Compose compiler memoises a local function
                     // reference without keying on what it captures, so ::sendText kept writing to
-                    // the previous tab's summary. Any local fun that reads summary must be passed
+                    // a stale summary. Any local fun that reads summary must be passed
                     // as a lambda.
                     onText = { sendText(it) },
                     onBackspace = { n ->
@@ -903,7 +911,7 @@ internal fun SessionTabBody(
         )
     }
 
-    LaunchedEffect(sessionId) { focusRequester.requestFocus() }
+    LaunchedEffect(Unit) { focusRequester.requestFocus() }
 }
 
 /** Scrollback position and jump-to-bottom in one: shown only while scrolled back. */
