@@ -45,6 +45,7 @@ internal fun connectAndAuthenticate(
     authMethod: AuthMethod,
     hostKeyVerifier: HostKeyVerifier,
     signTarget: SignTarget,
+    onSigningIn: () -> Unit = {},
 ) {
     ssh.addHostKeyVerifier(hostKeyVerifier)
     // Must be set before connect(); sshj starts the keepalive thread right after KEX, inside
@@ -53,6 +54,7 @@ internal fun connectAndAuthenticate(
     ssh.transport.timeoutMs = KEX_TIMEOUT_MS
     ssh.connectTimeout = CONNECT_TIMEOUT_MS
     ssh.connect(host, port)
+    onSigningIn()
     authenticate(ssh, username, authMethod, signTarget)
 }
 
@@ -68,11 +70,13 @@ internal fun connectViaAndAuthenticate(
     authMethod: AuthMethod,
     hostKeyVerifier: HostKeyVerifier,
     signTarget: SignTarget,
+    onSigningIn: () -> Unit = {},
 ) {
     ssh.addHostKeyVerifier(hostKeyVerifier)
     ssh.connection.keepAlive.keepAliveInterval = KEEPALIVE_INTERVAL_SECONDS
     ssh.transport.timeoutMs = KEX_TIMEOUT_MS
     ssh.connectVia(directConnection)
+    onSigningIn()
     authenticate(ssh, username, authMethod, signTarget)
 }
 

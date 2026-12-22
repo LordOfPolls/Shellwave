@@ -1,5 +1,6 @@
 package io.github.lordofpolls.shellwave.ssh
 
+import net.schmizz.sshj.connection.channel.OpenFailException
 import net.schmizz.sshj.userauth.UserAuthException
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -129,11 +130,76 @@ class ConnectFailureTest {
         assertEquals("Couldn't sign in to nas.lan:2222", failureHeading(FailureKind.AUTH, "nas.lan", 2222))
     }
 
+    private fun spec(vararg hops: ProxyHop) = ConnectionSpec("target", 22, "me", password, hostId = 1L, proxyHops = hops.toList())
+    private val bastion = ProxyHop("bastion", 22, "jump", key, hostId = 10L)
+    private val inner = ProxyHop("inner", 22, "jump", key, hostId = 11L)
+    private fun at(hop: Int, step: ConnectStep) = ConnectProgressInfo(hop, step, listOf("bastion", "inner", "target"), 0)
+
     @Test
     fun details_areClassAndMessageOnly() {
-        val info = connectFailureInfo(ConnectException("Connection refused"), "h", 22)
+        val info = connectFailureInfo(ConnectException("Connection refused"), spec(), null)
 
         assertEquals("java.net.ConnectException: Connection refused", info.details)
-        assertEquals("java.lang.RuntimeException", connectFailureInfo(RuntimeException(), "h", 22).details)
+        assertEquals("java.lang.RuntimeException", connectFailureInfo(RuntimeException(), spec(), null).details)
+    }
+
+    @Test
+    fun firstHopRefused_namesThatJumpHost() {
+        val info = connectFailureInfo(ConnectException("x"), spec(bastion, inner), at(0, ConnectStep.CONNECTING))
+
+        assertEquals("Couldn't reach jump host bastion:22", info.heading)
+        assertEquals(10L, info.hostId)
+    }
+
+    @Test
+    fun secondHopUnreachable_namesItAndTheHostThatCouldNotOpenTheChannel() {
+        val e = OpenFailException("direct-tcpip", OpenFailException.Reason.CONNECT_FAILED, "Connect failed")
+        val info = connectFailureInfo(e, spec(bastion, inner), at(1, ConnectStep.CONNECTING))
+
+        assertEquals("Couldn't reach jump host inner:22 via bastion", info.heading)
+        assertEquals(FailureKind.REFUSED, info.kind)
+        assertEquals(11L, info.hostId)
+        assertTrue(info.body.contains("jump host"))
+    }
+
+    @Test
+    fun targetUnreachableBehindWorkingJumpHosts_namesTheTargetViaTheLastOne() {
+        val info = connectFailureInfo(ConnectException("x"), spec(bastion, inner), at(2, ConnectStep.CONNECTING))
+
+        assertEquals("Couldn't reach target:22 via inner", info.heading)
+        assertEquals(null, info.hostId)
+    }
+
+    @Test
+    fun targetAuthFailure_isNotBlamedOnAJumpHost() {
+        val e = UserAuthException("Exhausted available authentication methods")
+        val info = connectFailureInfo(e, spec(bastion), at(1, ConnectStep.SIGNING_IN))
+
+        assertEquals("Couldn't sign in to target:22", info.heading)
+        assertTrue(info.body.contains("username or password"))
+        assertEquals(null, info.hostId)
+    }
+
+    @Test
+    fun wording_followsTheFailedHopsAuthMethod() {
+        val e = UserAuthException("Exhausted available authentication methods")
+
+        assertTrue(describeConnectFailure(e, spec(bastion), at(0, ConnectStep.SIGNING_IN)).contains("username or key"))
+        assertTrue(describeConnectFailure(e, spec(bastion), at(1, ConnectStep.SIGNING_IN)).contains("username or password"))
+        assertEquals(
+            FailureKind.SIGN_REFUSED,
+            connectFailureInfo(
+                UserAuthException("no", SignatureRefused(SignRefusal.DECLINED)),
+                spec(bastion),
+                at(0, ConnectStep.SIGNING_IN),
+            ).kind,
+        )
+    }
+
+    @Test
+    fun panelBody_doesNotRepeatTheHeading() {
+        val info = connectFailureInfo(ConnectException("x"), spec(), null)
+
+        assertEquals("Nothing is listening on that port.", info.body)
     }
 }

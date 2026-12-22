@@ -266,6 +266,7 @@ open class SshConnection(
         transcriptRows: Int? = null,
         hops: List<ProxyHop> = emptyList(),
         agentKeys: List<AgentKey> = emptyList(),
+        onProgress: (hop: Int, step: ConnectStep) -> Unit = { _, _ -> },
     ) {
         cursorStyleOverride = cursorStyle
         withContext(Dispatchers.IO) {
@@ -280,8 +281,10 @@ open class SshConnection(
                 username,
                 authMethod,
                 hostKeyVerifier,
-                signOwner = this@SshConnection
+                signOwner = this@SshConnection,
+                onProgress = onProgress,
             )
+            onProgress(hops.size, ConnectStep.OPENING_SHELL)
 
             // Everything below runs on an authenticated transport nobody else owns yet. A failure here
             // would otherwise leave it, its shell and any forwarded agent live until Retry or tab close.

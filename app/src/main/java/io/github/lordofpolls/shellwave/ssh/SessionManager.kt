@@ -141,6 +141,7 @@ data class SessionSummary(
      * terminal doesn't blank. Null once a new connection is live, and for a session that never was.
      */
     val lastEmulator: TerminalEmulator? = null,
+    val progress: ConnectProgressInfo? = null,
 )
 
 /**
@@ -169,6 +170,7 @@ constructor(
     // (a reconnect backoff, a reader loop) regardless of what the UI is doing.
     private val managerScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
+    private val publishLock = Any()
     private val nextId = AtomicLong(1)
     private val entries = ConcurrentHashMap<Long, Entry>()
 
@@ -237,6 +239,7 @@ constructor(
         @Volatile var failure: ConnectFailureInfo? = null,
         @Volatile var attemptStartedAt: Long = 0,
         @Volatile var nextRetryAt: Long? = null,
+        @Volatile var progress: ConnectProgressInfo? = null,
         @Volatile var lastEmulator: TerminalEmulator? = null,
         // Conflated: several taps while one retry is pending are still one retry.
         val retryNow: Channel<Unit> = Channel(Channel.CONFLATED),
@@ -568,6 +571,8 @@ constructor(
         entry.attemptStartedAt = SystemClock.elapsedRealtime()
         entry.nextRetryAt = null
         entry.failure = null
+        // Under the entry lock so a late report from the attempt this one replaced can't land after it.
+        synchronized(entry) { entry.progress = null }
         entry.error = null
         entry.agentRefused = false
         entry.signRefusedByUser = false
@@ -633,6 +638,7 @@ constructor(
                 transcriptRows = profile.scrollbackLines,
                 hops = spec.proxyHops,
                 agentKeys = entry.agentKeys,
+                onProgress = { hop, step -> reportProgress(entry, myGeneration, hop, step) },
             )
             if (entry.generation.get() == myGeneration) {
                 entry.status = SessionStatus.CONNECTED
@@ -675,9 +681,11 @@ constructor(
                 // between two attempts. A refusal the user caused isn't retried, so it is FAILED.
                 entry.status =
                     if (autoRetry && !entry.signRefusedByUser) SessionStatus.RECONNECTING else SessionStatus.FAILED
-                entry.failure = connectFailureInfo(e, spec.hostname, spec.port)
+                entry.failure = connectFailureInfo(e, spec, entry.progress).let {
+                    if (droppedKeys) it.copy(body = it.body + "\n$AGENT_OFF_FOR_TAB") else it
+                }
                 // On the error line the user is reading: a notice here can sit behind the keyboard.
-                entry.error = describeConnectFailure(e, spec.authMethod) +
+                entry.error = describeConnectFailure(e, spec, entry.progress) +
                         if (droppedKeys) "\n$AGENT_OFF_FOR_TAB" else ""
             }
         } finally {
@@ -690,6 +698,24 @@ constructor(
                     it.provider
                 )
             }
+        }
+        publish()
+    }
+
+    // Runs on IO and sshj transport threads. Check and write share the entry lock with attemptConnect's
+    // reset, so a report from a superseded attempt is dropped rather than overwriting the new one.
+    private fun reportProgress(entry: Entry, generation: Long, hop: Int, step: ConnectStep) {
+        synchronized(entry) {
+            if (entry.generation.get() != generation || entry.status != SessionStatus.CONNECTING) return
+            val current = entry.progress
+            if (current?.hop == hop && current.step == step) return
+            val spec = entry.spec
+            entry.progress = ConnectProgressInfo(
+                hop,
+                step,
+                spec.proxyHops.map { it.hostname } + spec.hostname,
+                SystemClock.elapsedRealtime(),
+            )
         }
         publish()
     }
@@ -744,7 +770,8 @@ constructor(
         }
     }
 
-    private fun publish() {
+    // Callable from IO threads; the lock makes the last snapshot built the last one stored.
+    private fun publish() = synchronized(publishLock) {
         _summaries.value =
             entries.values.sortedBy { it.id }
                 .map {
@@ -765,6 +792,7 @@ constructor(
                         it.attemptStartedAt,
                         it.nextRetryAt,
                         it.lastEmulator,
+                        it.progress,
                     )
                 }
     }

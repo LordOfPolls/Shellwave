@@ -14,8 +14,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
@@ -43,6 +46,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.lordofpolls.shellwave.core.db.entities.HostEntity
 import io.github.lordofpolls.shellwave.feature.glance.wakeHostWithToast
+import io.github.lordofpolls.shellwave.ssh.ConnectProgressInfo
+import io.github.lordofpolls.shellwave.ssh.ConnectStep
 import io.github.lordofpolls.shellwave.ssh.FailureKind
 import io.github.lordofpolls.shellwave.ssh.SessionStatus
 import io.github.lordofpolls.shellwave.ssh.SessionSummary
@@ -124,6 +129,16 @@ private fun ConnectingPanel(summary: SessionSummary, name: String, onCancel: () 
             modifier = Modifier.semantics { heading() },
         )
         MachineText(summary.label, style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center)
+        val progress = summary.progress
+        progress?.route?.take(progress.hop)?.forEach { reached ->
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(16.dp))
+                Text("Reached $reached", style = MaterialTheme.typography.bodyMedium)
+            }
+        }
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -134,15 +149,21 @@ private fun ConnectingPanel(summary: SessionSummary, name: String, onCancel: () 
                     .clearAndSetSemantics {},
                 strokeWidth = 2.dp,
             )
-            Text("Connecting…", style = MaterialTheme.typography.bodyMedium)
-            // Hidden from TalkBack: a counter it reads out every second drowns everything else.
+            // The one thing announced as it changes; the counter beside it is not.
+            Text(
+                stepText(progress),
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+            )
             Text(
                 "${(elapsedMs / 1_000).coerceAtLeast(0)}s",
                 style = MaterialTheme.typography.bodyMedium,
                 modifier = Modifier.clearAndSetSemantics {},
             )
         }
-        if (elapsedMs >= SLOW_REPLY_MS) {
+        // Only while dialling: a host-key or sign-in prompt is waiting on the user, not on the server.
+        val stepElapsedMs = now - (progress?.sinceElapsedRealtime ?: since)
+        if ((progress == null || progress.step == ConnectStep.CONNECTING) && stepElapsedMs >= SLOW_REPLY_MS) {
             Text(
                 "Still waiting for a reply",
                 style = MaterialTheme.typography.bodyMedium,
@@ -153,10 +174,23 @@ private fun ConnectingPanel(summary: SessionSummary, name: String, onCancel: () 
     }
 }
 
+private fun stepText(progress: ConnectProgressInfo?): String {
+    if (progress == null) return "Connecting…"
+    val name = progress.route.getOrNull(progress.hop)?.takeIf { progress.route.size > 1 }
+    return when (progress.step) {
+        ConnectStep.CONNECTING -> if (name != null) "Connecting to $name…" else "Connecting…"
+        ConnectStep.VERIFYING -> if (name != null) "Checking $name's host key…" else "Checking the host key…"
+        ConnectStep.SIGNING_IN -> if (name != null) "Signing in to $name…" else "Signing in…"
+        ConnectStep.OPENING_SHELL -> if (name != null) "Opening a shell on $name…" else "Opening a shell…"
+    }
+}
+
 @Composable
 private fun FailedPanel(summary: SessionSummary, recovery: SessionRecovery, onRetry: () -> Unit) {
     val failure = summary.failure
-    val host = summary.hostId?.let { id -> recovery.hosts.firstOrNull { it.id == id } }
+    // A failed jump host is the one to edit or wake when it is a saved host.
+    val hostId = failure?.hostId ?: summary.hostId
+    val host = hostId?.let { id -> recovery.hosts.firstOrNull { it.id == id } }
     val context = LocalContext.current
     val clipboard = LocalClipboard.current
     val scope = rememberCoroutineScope()
@@ -170,7 +204,7 @@ private fun FailedPanel(summary: SessionSummary, recovery: SessionRecovery, onRe
             modifier = Modifier.semantics { heading() },
         )
         Text(
-            summary.error ?: "Connection failed",
+            failure?.body ?: summary.error ?: "Connection failed",
             style = MaterialTheme.typography.bodyMedium,
             textAlign = TextAlign.Center,
         )
@@ -182,8 +216,8 @@ private fun FailedPanel(summary: SessionSummary, recovery: SessionRecovery, onRe
                         Text("Wake host")
                     }
 
-                summary.hostId != null ->
-                    OutlinedButton(onClick = { recovery.onEditHost(summary.hostId) }) { Text("Edit host") }
+                hostId != null ->
+                    OutlinedButton(onClick = { recovery.onEditHost(hostId) }) { Text("Edit host") }
             }
         }
         if (failure != null) {

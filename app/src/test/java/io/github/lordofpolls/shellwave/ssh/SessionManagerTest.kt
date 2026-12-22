@@ -171,6 +171,9 @@ private class FakeSshConnection(
     @Volatile
     var dialled: String? = null
 
+    @Volatile
+    var progressSink: ((Int, ConnectStep) -> Unit)? = null
+
     /** Stands in for the emulator a real connect() builds; the field has a private setter. */
     @Volatile
     var emulatorOnConnect: TerminalEmulator? = null
@@ -189,7 +192,9 @@ private class FakeSshConnection(
         transcriptRows: Int?,
         hops: List<ProxyHop>,
         agentKeys: List<AgentKey>,
+        onProgress: (Int, ConnectStep) -> Unit,
     ) {
+        progressSink = onProgress
         agentKeysSeen = agentKeys
         dialled = "$host:$port"
         connectStarted = true
@@ -548,6 +553,61 @@ class SessionManagerTest {
         Thread.sleep(100)
         assertEquals(2, connections.size)
         assertEquals("user@edited.invalid:2222", summaryOf(manager, id).label)
+    }
+
+    /** A report from an attempt that has been replaced must not land on the new one. */
+    @Test
+    fun progress_fromASupersededAttemptIsIgnored() {
+        val tempDir = createTempDir()
+        val manager = newManager(tempDir)
+        val connections = CopyOnWriteArrayList<FakeSshConnection>()
+        manager.connectionFactory = { _ ->
+            FakeSshConnection(CoroutineScope(SupervisorJob() + Dispatchers.Default), FakeContext(tempDir)).also {
+                connections += it
+                if (connections.size == 1) {
+                    it.connectError = java.io.IOException("boom")
+                    it.connectGate.complete(Unit)
+                }
+            }
+        }
+        val id = manager.openSession(spec())
+        manager.beginConnectIfNeeded(id, 80, 24, 8, 16)
+        waitUntil(message = "timed out waiting for FAILED") { summaryOf(manager, id).status == SessionStatus.FAILED }
+        val stale = connections[0].progressSink!!
+
+        manager.reconnectNow(id)
+        waitUntil(message = "timed out waiting for the retry") { connections.size == 2 && connections[1].connectStarted }
+        assertNull(summaryOf(manager, id).progress)
+
+        stale(0, ConnectStep.SIGNING_IN)
+        assertNull(summaryOf(manager, id).progress)
+
+        connections[1].progressSink!!(0, ConnectStep.VERIFYING)
+        assertEquals(ConnectStep.VERIFYING, summaryOf(manager, id).progress?.step)
+        assertEquals(listOf("example.invalid"), summaryOf(manager, id).progress?.route)
+    }
+
+    /** The failed hop comes from the last reported step, and the attempt's own exception reaches the failure untouched. */
+    @Test
+    fun failure_namesTheHopTheAttemptDiedOn() {
+        val tempDir = createTempDir()
+        val manager = newManager(tempDir)
+        lateinit var fake: FakeSshConnection
+        manager.connectionFactory = { _ ->
+            FakeSshConnection(CoroutineScope(SupervisorJob() + Dispatchers.Default), FakeContext(tempDir)).also { fake = it }
+        }
+        val hop = ProxyHop("bastion.invalid", 22, "jump", AuthMethod.Password("x"), hostId = 7L)
+        val id = manager.openSession(spec().copy(proxyHops = listOf(hop)))
+        manager.beginConnectIfNeeded(id, 80, 24, 8, 16)
+        waitUntil(message = "timed out waiting for connect()") { fake.connectStarted }
+        fake.progressSink!!(0, ConnectStep.CONNECTING)
+        fake.connectError = java.net.ConnectException("refused")
+        fake.connectGate.complete(Unit)
+        waitUntil(message = "timed out waiting for FAILED") { summaryOf(manager, id).status == SessionStatus.FAILED }
+
+        val failure = summaryOf(manager, id).failure!!
+        assertEquals("Couldn't reach jump host bastion.invalid:22", failure.heading)
+        assertEquals(7L, failure.hostId)
     }
 
     /** The old screen survives a drop and a failed retry, and is released when a new connection takes over. */

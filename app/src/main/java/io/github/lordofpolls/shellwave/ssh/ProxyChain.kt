@@ -17,7 +17,9 @@ data class ProxyHop(
     val hostname: String,
     val port: Int,
     val username: String,
-    val authMethod: AuthMethod
+    val authMethod: AuthMethod,
+    /** The saved host this was resolved from, so a failure on it can send the user to edit it. */
+    val hostId: Long? = null,
 )
 
 private const val CLOSED_WHILE_CONNECTING = "Connection closed while connecting"
@@ -138,13 +140,17 @@ internal fun connectChainAndAuthenticate(
     targetAuthMethod: AuthMethod,
     hostKeyVerifier: HostKeyVerifier,
     signOwner: Any = Any(),
+    // Index into [hops], or hops.size for the target. Runs on the calling thread and sshj's
+    // transport thread, never under the chain's lock.
+    onProgress: (hop: Int, step: ConnectStep) -> Unit = { _, _ -> },
 ) {
     val targetSign = SignTarget(signOwner, "$targetUsername@$targetHost:$targetPort", chain)
     // Agent forwarding is attached to finalSsh alone, by the caller. Each hop is its own SSHClient
     // with its own key exchange, so a jump host sees neither a forwarded channel nor a signature.
     try {
         var previous: SSHClient? = null
-        for (hop in hops) {
+        for ((index, hop) in hops.withIndex()) {
+            onProgress(index, ConnectStep.CONNECTING)
             val prev = previous
             // Channel before client in the list, so teardown closes the client first and its
             // disconnect message still has the channel to travel over.
@@ -159,8 +165,9 @@ internal fun connectChainAndAuthenticate(
                     hop.port,
                     hop.username,
                     chain.guarded(hop.authMethod),
-                    hostKeyVerifier,
-                    hopSign
+                    hostKeyVerifier.reporting(index, onProgress),
+                    hopSign,
+                    onSigningIn = { onProgress(index, ConnectStep.SIGNING_IN) },
                 )
             } else {
                 connectViaAndAuthenticate(
@@ -168,12 +175,14 @@ internal fun connectChainAndAuthenticate(
                     channel,
                     hop.username,
                     chain.guarded(hop.authMethod),
-                    hostKeyVerifier,
-                    hopSign
+                    hostKeyVerifier.reporting(index, onProgress),
+                    hopSign,
+                    onSigningIn = { onProgress(index, ConnectStep.SIGNING_IN) },
                 )
             }
             previous = client
         }
+        onProgress(hops.size, ConnectStep.CONNECTING)
         val finalChannel = previous?.newDirectConnection(targetHost, targetPort)?.also(chain::add)
         chain.add(finalSsh)
         if (finalChannel == null) {
@@ -183,8 +192,9 @@ internal fun connectChainAndAuthenticate(
                 targetPort,
                 targetUsername,
                 chain.guarded(targetAuthMethod),
-                hostKeyVerifier,
-                targetSign
+                hostKeyVerifier.reporting(hops.size, onProgress),
+                targetSign,
+                onSigningIn = { onProgress(hops.size, ConnectStep.SIGNING_IN) },
             )
         } else {
             connectViaAndAuthenticate(
@@ -192,14 +202,31 @@ internal fun connectChainAndAuthenticate(
                 finalChannel,
                 targetUsername,
                 chain.guarded(targetAuthMethod),
-                hostKeyVerifier,
-                targetSign
+                hostKeyVerifier.reporting(hops.size, onProgress),
+                targetSign,
+                onSigningIn = { onProgress(hops.size, ConnectStep.SIGNING_IN) },
             )
         }
         chain.markConnected()
     } catch (e: Exception) {
         chain.disconnect()
         throw e
+    }
+}
+
+/** Delegates unchanged: this only reports that the key exchange has reached this hop's host key check. */
+private fun HostKeyVerifier.reporting(hop: Int, onProgress: (Int, ConnectStep) -> Unit): HostKeyVerifier {
+    val delegate = this
+    return object : HostKeyVerifier {
+        override fun verify(hostname: String, port: Int, key: java.security.PublicKey): Boolean {
+            onProgress(hop, ConnectStep.VERIFYING)
+            return delegate.verify(hostname, port, key)
+        }
+
+        override fun findExistingAlgorithms(hostname: String, port: Int): List<String> {
+            onProgress(hop, ConnectStep.VERIFYING)
+            return delegate.findExistingAlgorithms(hostname, port)
+        }
     }
 }
 
@@ -251,7 +278,8 @@ suspend fun resolveProxyHops(
             host.hostname,
             host.port,
             host.username,
-            credentialVault.resolve(host.credentialId, activity, trigger)
+            credentialVault.resolve(host.credentialId, activity, trigger),
+            host.id,
         )
     }
 
