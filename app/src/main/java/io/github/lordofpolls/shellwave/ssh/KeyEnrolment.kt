@@ -10,6 +10,25 @@ internal const val ENROLMENT_FAIL_MARKER = "SHELLWAVE_ENROLL_FAIL"
 data class KeyEnrolmentResult(val success: Boolean, val message: String)
 
 /**
+ * sshd hands the command to the account's login shell, which may be csh or fish, so that shell only
+ * ever sees `sh` and two quoted words. The script must stay on one line, which csh needs, and free
+ * of single quotes: fish reads the backslash in [posixQuote]'s escape differently once it is nested.
+ *
+ * Quotes don't protect `\` in fish or `!` in csh, and a crafted host label could use the former to
+ * run its own command. Only the key's comment can contain either, so they are dropped.
+ *
+ * The `tail` check stops the key being glued onto a last entry that has no trailing newline.
+ */
+internal fun enrolmentCommand(key: String): String {
+    val script =
+        "f=~/.ssh/authorized_keys; mkdir -p ~/.ssh && chmod 700 ~/.ssh && touch \"\$f\" && chmod 600 \"\$f\" && " +
+                "{ grep -qxF -- \"\$1\" \"\$f\" || " +
+                "{ [ -z \"\$(tail -c1 \"\$f\")\" ] || echo >> \"\$f\"; printf \"%s\\n\" \"\$1\" >> \"\$f\"; }; } && " +
+                "grep -qxF -- \"\$1\" \"\$f\" && echo $ENROLMENT_OK_MARKER || echo $ENROLMENT_FAIL_MARKER"
+    return "sh -c ${posixQuote(script)} sh ${posixQuote(key.filterNot { it in "\\!" })}"
+}
+
+/**
  * `ssh-copy-id` over an already-authenticated session: one POSIX shell command through
  * [ScriptRunner.runCapture] rather than a second exec path. Nothing sshj-specific lives here.
  *
@@ -42,14 +61,9 @@ constructor(private val scriptRunner: ScriptRunner) {
     ): KeyEnrolmentResult {
         val key = publicKeyLine.trim()
         require(key.isNotEmpty() && !key.contains('\n')) { "publicKeyLine must be a single non-blank line" }
-        val quotedKey = posixQuote(key)
-        val command =
-            "mkdir -p ~/.ssh && chmod 700 ~/.ssh && touch ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys && " +
-                    "(grep -qxF -- $quotedKey ~/.ssh/authorized_keys || printf '%s\\n' $quotedKey >> ~/.ssh/authorized_keys) && " +
-                    "grep -qxF -- $quotedKey ~/.ssh/authorized_keys && echo $ENROLMENT_OK_MARKER || echo $ENROLMENT_FAIL_MARKER"
 
         val result =
-            scriptRunner.runCapture(runLabel, hostname, port, username, authMethod, command, hops)
+            scriptRunner.runCapture(runLabel, hostname, port, username, authMethod, enrolmentCommand(key), hops)
         return when {
             result.error != null -> KeyEnrolmentResult(false, result.error)
             ENROLMENT_OK_MARKER in result.stdout && ENROLMENT_FAIL_MARKER !in result.stdout ->
