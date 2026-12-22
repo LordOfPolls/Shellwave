@@ -29,8 +29,8 @@ import io.github.lordofpolls.shellwave.feature.keys.rememberHardwareLevels
 
 /**
  * The connect-time consent for agent forwarding. Each key is its own tick, pre-ticked, and only the
- * ticked ones are handed on: approving one key never covers another. Dismissing connects without
- * forwarding, so this can delay a connection but never block it.
+ * ticked ones are handed on: approving one key never covers another. Unless [onDismiss] says otherwise,
+ * dismissing connects without forwarding, so this can delay a new connection but never block it.
  */
 @Composable
 fun AgentForwardingDialog(

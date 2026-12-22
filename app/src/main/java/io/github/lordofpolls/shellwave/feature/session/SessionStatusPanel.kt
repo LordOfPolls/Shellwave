@@ -282,7 +282,7 @@ internal fun SessionStatusBar(summary: SessionSummary, onRetry: () -> Unit) {
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier
                 .weight(1f)
-                .semantics {
+                .clearAndSetSemantics {
                     liveRegion = LiveRegionMode.Polite
                     contentDescription = announcement
                 },

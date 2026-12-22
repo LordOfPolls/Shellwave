@@ -536,16 +536,6 @@ class MainActivity : FragmentActivity() {
                         },
                     )
 
-                /**
-                 * Connect to a host exactly as saved - vault credential, resilient-session and proxy-jump settings,
-                 * and its id on the session.
-                 *
-                 * Hoisted out of `HomeScreen`'s `onConnectSaved` so the quick-connect offer runs the same path. A
-                 * near-copy would drift - quietly losing proxy hops, say - and a host that connects from one button
-                 * and fails from the other is the result.
-                 *
-                 * Skips the agent consent prompt: only [connectSaved] and the dialog's answers may call it.
-                 */
                 // A key that cannot be unsealed costs the forwarding, never the connection.
                 suspend fun unsealApprovedKeys(approvedKeys: List<CredentialEntity>): List<AgentKey> =
                     try {
@@ -559,6 +549,16 @@ class MainActivity : FragmentActivity() {
                         emptyList()
                     }
 
+                /**
+                 * Connect to a host exactly as saved - vault credential, resilient-session and proxy-jump settings,
+                 * and its id on the session.
+                 *
+                 * Hoisted out of `HomeScreen`'s `onConnectSaved` so the quick-connect offer runs the same path. A
+                 * near-copy would drift - quietly losing proxy hops, say - and a host that connects from one button
+                 * and fails from the other is the result.
+                 *
+                 * Skips the agent consent prompt: only [connectSaved] and the dialog's answers may call it.
+                 */
                 fun connectSavedResolved(
                     host: HostEntity,
                     approvedKeys: List<CredentialEntity> = emptyList(),
@@ -602,7 +602,8 @@ class MainActivity : FragmentActivity() {
                         try {
                             val host = hostDao.getById(hostId)
                             if (host == null) {
-                                sessionManager.reconnectNow(id)
+                                // Deleted: the stored spec still dials, but its forwarding fails closed.
+                                sessionManager.reconnectNow(id, sessionManager.specOf(id))
                                 return@launch
                             }
                             val spec = resolveConnectionSpec(host, hostDao, credentialVault, this@MainActivity)
@@ -1336,7 +1337,9 @@ class MainActivity : FragmentActivity() {
 
                         pendingAgentConsent?.let { consent ->
                             AgentForwardingDialog(
-                                hostName = consent.host.label?.takeIf { it.isNotBlank() } ?: consent.host.hostname,
+                                // A retry asks because the address changed, which the label would hide.
+                                hostName = consent.host.label?.takeIf { it.isNotBlank() && consent.sessionId == null }
+                                    ?: consent.host.hostname,
                                 keys = consent.keys,
                                 onForward = { approved ->
                                     clearAgentConsent()
@@ -1348,7 +1351,7 @@ class MainActivity : FragmentActivity() {
                                     consent.sessionId?.let { reconnectWithConsent(it, consent.host, emptyList()) }
                                         ?: connectSavedResolved(consent.host)
                                 },
-                                // Backing out of a retry leaves the tab as it was; backing out of a new connection never opened one.
+                                // Backing out of a retry leaves the tab as it was.
                                 onDismiss = if (consent.sessionId != null) {
                                     { clearAgentConsent() }
                                 } else {

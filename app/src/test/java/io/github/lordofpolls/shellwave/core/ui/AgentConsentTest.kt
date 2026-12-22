@@ -62,9 +62,11 @@ class AgentConsentTest {
     @Test
     fun `the saved request is ids only and round trips`() {
         val saver = agentConsentRequestSaver(nonce = 7L)
-        val request = AgentConsentRequest(9L, listOf(1L, 2L))
-        val saved = with(saver) { SaverScope { true }.save(request) }!!
-        assertEquals(request, saver.restore(saved))
+        for (sessionId in listOf(null, 3L)) {
+            val request = AgentConsentRequest(9L, listOf(1L, 2L), sessionId)
+            val saved = with(saver) { SaverScope { true }.save(request) }!!
+            assertEquals(request, saver.restore(saved))
+        }
         assertNull(with(saver) { SaverScope { true }.save(null) })
     }
 

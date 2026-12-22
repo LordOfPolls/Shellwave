@@ -12,10 +12,10 @@ import io.github.lordofpolls.shellwave.core.db.entities.decodeAgentKeyIds
  */
 internal data class AgentConsentRequest(val hostId: Long, val keyIds: List<Long>, val sessionId: Long? = null)
 
-// Fold and rotation keep the prompt, but a cold restore after process death drops it: every way
-// out of the dialog connects, so one asked hours ago would log in somewhere nobody meant to.
 private const val NO_SESSION = -1L
 
+// Fold and rotation keep the prompt, but a cold restore after process death drops it: answering one
+// asked hours ago would log in somewhere nobody meant to.
 private val PROCESS_NONCE = System.nanoTime()
 
 internal fun agentConsentRequestSaver(nonce: Long = PROCESS_NONCE) =
