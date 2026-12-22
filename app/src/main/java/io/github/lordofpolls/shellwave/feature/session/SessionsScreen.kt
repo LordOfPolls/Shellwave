@@ -136,6 +136,7 @@ fun SessionsScreen(
     hosts: List<HostEntity> = emptyList(),
     onNewSession: () -> Unit,
     onEditHost: (hostId: Long) -> Unit = {},
+    onReconnect: (sessionId: Long) -> Unit = sessionManager::reconnectNow,
     initialSessionId: Long? = null,
     // No fixed host: typed into whichever session is focused here.
     sendToCurrentScripts: List<ScriptEntity> = emptyList(),
@@ -308,7 +309,7 @@ fun SessionsScreen(
             onSelect = ::selectSession,
             summaries = summaries,
             hosts = hosts,
-            recovery = remember(hosts, onEditHost) { SessionRecovery(hosts, onEditHost) },
+            recovery = remember(hosts, onEditHost, onReconnect) { SessionRecovery(hosts, onEditHost, onReconnect) },
             sessionManager = sessionManager,
             terminalProfile = terminalProfile,
             terminalProfileDao = terminalProfileDao,
@@ -693,7 +694,7 @@ internal fun SessionTabBody(
             )
         }
         if (hasOutput && !connected) {
-            SessionStatusBar(summary, onRetry = { sessionManager.reconnectNow(sessionId) })
+            SessionStatusBar(summary, onRetry = { recovery.onReconnect(sessionId) })
         }
         Box(
             modifier =
@@ -854,7 +855,7 @@ internal fun SessionTabBody(
                     summary = summary,
                     name = sessionDisplayName(summary.hostId, summary.label, recovery.hosts),
                     recovery = recovery,
-                    onRetry = { sessionManager.reconnectNow(sessionId) },
+                    onRetry = { recovery.onReconnect(sessionId) },
                     onCancel = { sessionManager.closeSession(sessionId) },
                 )
             }

@@ -168,6 +168,9 @@ private class FakeSshConnection(
     @Volatile
     var agentKeysSeen: List<AgentKey>? = null
 
+    @Volatile
+    var dialled: String? = null
+
     /** Stands in for the emulator a real connect() builds; the field has a private setter. */
     @Volatile
     var emulatorOnConnect: TerminalEmulator? = null
@@ -188,6 +191,7 @@ private class FakeSshConnection(
         agentKeys: List<AgentKey>,
     ) {
         agentKeysSeen = agentKeys
+        dialled = "$host:$port"
         connectStarted = true
         connectGate.await()
         connectError?.let { throw it }
@@ -514,6 +518,36 @@ class SessionManagerTest {
         waitUntil(message = "timed out waiting for CONNECTED") { summaryOf(manager, id).status == SessionStatus.CONNECTED }
         Thread.sleep(200)
         assertEquals(2, connections.size)
+    }
+
+    /** A manual retry of a failed saved host dials what the host says now; a retry that loses the claim leaves the spec alone. */
+    @Test
+    fun reconnectNow_withFreshSpec_dialsItOnlyIfTheRetryWins() {
+        val tempDir = createTempDir()
+        val manager = newManager(tempDir)
+        val connections = CopyOnWriteArrayList<FakeSshConnection>()
+        manager.connectionFactory = { _ ->
+            FakeSshConnection(CoroutineScope(SupervisorJob() + Dispatchers.Default), FakeContext(tempDir)).also {
+                connections += it
+                if (connections.size == 1) it.connectError = java.io.IOException("boom")
+                it.connectGate.complete(Unit)
+            }
+        }
+        val id = manager.openSession(spec())
+        manager.beginConnectIfNeeded(id, 80, 24, 8, 16)
+        waitUntil(message = "timed out waiting for FAILED") { summaryOf(manager, id).status == SessionStatus.FAILED }
+        assertEquals("example.invalid:22", connections[0].dialled)
+
+        val edited = spec().copy(hostname = "edited.invalid", port = 2222)
+        manager.reconnectNow(id, edited)
+        waitUntil(message = "timed out waiting for CONNECTED") { summaryOf(manager, id).status == SessionStatus.CONNECTED }
+        assertEquals("edited.invalid:2222", connections[1].dialled)
+        assertEquals("user@edited.invalid:2222", summaryOf(manager, id).label)
+
+        manager.reconnectNow(id, spec().copy(hostname = "late.invalid")) // CONNECTED: loses the claim
+        Thread.sleep(100)
+        assertEquals(2, connections.size)
+        assertEquals("user@edited.invalid:2222", summaryOf(manager, id).label)
     }
 
     /** The old screen survives a drop and a failed retry, and is released when a new connection takes over. */

@@ -56,8 +56,12 @@ import kotlinx.coroutines.launch
 private const val PANEL_DELAY_MS = 300L
 private const val SLOW_REPLY_MS = 5_000L
 
-/** What the failure panel needs beyond the summary: the host row for its second button. */
-internal class SessionRecovery(val hosts: List<HostEntity>, val onEditHost: (hostId: Long) -> Unit)
+/** What retrying needs beyond the summary: the host row, editing it, and a retry that re-reads it. */
+internal class SessionRecovery(
+    val hosts: List<HostEntity>,
+    val onEditHost: (hostId: Long) -> Unit,
+    val onReconnect: (sessionId: Long) -> Unit,
+)
 
 @Composable
 private fun rememberElapsedRealtime(): Long {

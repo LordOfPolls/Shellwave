@@ -194,8 +194,9 @@ constructor(
 
     private class Entry(
         val id: Long,
-        val spec: ConnectionSpec,
-        val label: String,
+        // Replaced by a manual retry of a saved host, so an edit made after the tab opened is used.
+        @Volatile var spec: ConnectionSpec,
+        @Volatile var label: String,
         // Outlives a drop so a resilient session re-forwards without asking again, and dies with
         // the tab. Not on [spec], which the background resolver builds too.
         @Volatile var agentKeys: List<AgentKey>,
@@ -262,7 +263,7 @@ constructor(
         entries[id] = Entry(
             id,
             spec,
-            "${spec.username}@${spec.hostname}:${spec.port}",
+            specLabel(spec),
             agentKeys.toList(),
             connection,
             SessionStatus.CONNECTING
@@ -305,7 +306,8 @@ constructor(
     }
 
     /**
-     * Manual retry for a session sitting in DISCONNECTED or FAILED.
+     * Manual retry for a session sitting in DISCONNECTED or FAILED. [freshSpec], resolved by the
+     * caller from the saved host as it is now, replaces the stored spec only if this retry wins the claim.
      *
      * [SshConnection.stopAllForwards] runs synchronously here, before `disconnect()`, matching the
      * ordering [handleDisconnected] uses. Otherwise the old forwards are released only by
@@ -313,7 +315,7 @@ constructor(
      * connection on the next line could race the old listeners' `ServerSocket.close()` and fail with an
      * intermittent "Port already in use" on a reconnect that otherwise worked.
      */
-    fun reconnectNow(id: Long) {
+    fun reconnectNow(id: Long, freshSpec: ConnectionSpec? = null) {
         val entry = entries[id] ?: return
         // The backoff loop owns the attempt while RECONNECTING; cancelling it could kill one already
         // past its wait, so cut the wait short instead.
@@ -322,11 +324,17 @@ constructor(
             return
         }
         if (!claimAttempt(entry, SessionStatus.DISCONNECTED, SessionStatus.FAILED)) return
+        if (freshSpec != null) {
+            entry.spec = freshSpec
+            entry.label = specLabel(freshSpec)
+        }
         entry.backoffJob?.cancel()
         entry.connection.stopAllForwards() // release bound ports before disconnect()'s async teardown gets to it - see this method's doc
         freshConnection(entry)
         managerScope.launch { attemptConnect(entry) }
     }
+
+    private fun specLabel(spec: ConnectionSpec) = "${spec.username}@${spec.hostname}:${spec.port}"
 
     // The status flip is the claim: the backoff loop and a manual retry can race, and only the one
     // that moves the entry out of [from] may start an attempt.
@@ -554,6 +562,7 @@ constructor(
     // connect(); handleDisconnected() bumps it, so the promotion only lands if nothing intervened.
     private suspend fun attemptConnect(entry: Entry, autoRetry: Boolean = false) {
         val size = entry.lastSize ?: return
+        val spec = entry.spec
         val myGeneration = entry.generation.incrementAndGet()
         entry.status = SessionStatus.CONNECTING
         entry.attemptStartedAt = SystemClock.elapsedRealtime()
@@ -579,7 +588,7 @@ constructor(
         )
         // Re-labelled on every attempt (including reconnects), since cancel() below clears it - see
         // KeyboardInteractiveGate.label's doc.
-        (entry.spec.authMethod as? AuthMethod.KeyboardInteractive)?.let {
+        (spec.authMethod as? AuthMethod.KeyboardInteractive)?.let {
             keyboardInteractiveGate.label(
                 it.provider,
                 entry.label
@@ -589,7 +598,7 @@ constructor(
         // while this session was disconnected should be honoured by its next connection. Falls back
         // host override -> app-wide default -> code default, and a deleted override row falls back
         // the same way a never-saved default does.
-        val host = entry.spec.hostId?.let { hostDao.getById(it) }
+        val host = spec.hostId?.let { hostDao.getById(it) }
         val profile = host?.terminalProfileId?.let { terminalProfileDao.getById(it) }
             ?: terminalProfileDao.getDefault() ?: DEFAULT_TERMINAL_PROFILE
         // harmonized() wraps whichever scheme this chain resolves to, so a fresh connect renders
@@ -610,19 +619,19 @@ constructor(
         applyColorSchemeAsDefault(scheme)
         try {
             entry.connection.connect(
-                entry.spec.hostname,
-                entry.spec.port,
-                entry.spec.username,
-                entry.spec.authMethod,
+                spec.hostname,
+                spec.port,
+                spec.username,
+                spec.authMethod,
                 knownHosts,
                 size.cols,
                 size.rows,
-                entry.spec.resilientSession,
+                spec.resilientSession,
                 cursorStyle = TerminalCursorStyle.fromStored(profile.cursorStyle)
                     .toEngineConstant(),
                 cursorBlink = profile.cursorBlink,
                 transcriptRows = profile.scrollbackLines,
-                hops = entry.spec.proxyHops,
+                hops = spec.proxyHops,
                 agentKeys = entry.agentKeys,
             )
             if (entry.generation.get() == myGeneration) {
@@ -641,8 +650,8 @@ constructor(
             // Guarded like the CONNECTED promotion above: a generation bump means a newer attempt
             // owns this entry, and starting forwards against a connection nobody considers current
             // would leak bound ports closeSession()'s disconnect() has no reason to look for.
-            if (entry.generation.get() == myGeneration && entry.spec.hostId != null) {
-                portForwardDao.getForHost(entry.spec.hostId).filter { it.autoStart }
+            if (entry.generation.get() == myGeneration && spec.hostId != null) {
+                portForwardDao.getForHost(spec.hostId).filter { it.autoStart }
                     .forEach { startForwardInternal(entry, it) }
             }
             // The static template above already primed a close-enough first frame; this is what
@@ -650,11 +659,11 @@ constructor(
             // regardless of what any concurrently-connecting sibling session did to the shared
             // template in between - see applySchemeToEntry's doc.
             applySchemeToEntry(entry, scheme)
-            if (entry.spec.hostId != null) {
-                hostDao.touchLastConnected(entry.spec.hostId, System.currentTimeMillis())
+            if (spec.hostId != null) {
+                hostDao.touchLastConnected(spec.hostId, System.currentTimeMillis())
                 // "Most used" is how often the user reaches for a host; a reconnect after a drop is
                 // not a use. compareAndSet because attempts can race on one entry.
-                if (entry.connectCounted.compareAndSet(false, true)) hostDao.countConnect(entry.spec.hostId)
+                if (entry.connectCounted.compareAndSet(false, true)) hostDao.countConnect(spec.hostId)
             }
         } catch (e: Exception) {
             val refusal = e.signRefusal()
@@ -666,9 +675,9 @@ constructor(
                 // between two attempts. A refusal the user caused isn't retried, so it is FAILED.
                 entry.status =
                     if (autoRetry && !entry.signRefusedByUser) SessionStatus.RECONNECTING else SessionStatus.FAILED
-                entry.failure = connectFailureInfo(e, entry.spec.hostname, entry.spec.port)
+                entry.failure = connectFailureInfo(e, spec.hostname, spec.port)
                 // On the error line the user is reading: a notice here can sit behind the keyboard.
-                entry.error = describeConnectFailure(e, entry.spec.authMethod) +
+                entry.error = describeConnectFailure(e, spec.authMethod) +
                         if (droppedKeys) "\n$AGENT_OFF_FOR_TAB" else ""
             }
         } finally {
@@ -676,7 +685,7 @@ constructor(
             knownHosts.cancel()
             // Same reasoning, for the keyboard-interactive prompt dialog: see
             // KeyboardInteractiveGate's class doc.
-            (entry.spec.authMethod as? AuthMethod.KeyboardInteractive)?.let {
+            (spec.authMethod as? AuthMethod.KeyboardInteractive)?.let {
                 keyboardInteractiveGate.cancel(
                     it.provider
                 )

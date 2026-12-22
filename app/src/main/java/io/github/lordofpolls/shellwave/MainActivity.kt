@@ -581,6 +581,34 @@ class MainActivity : FragmentActivity() {
                     }
                 }
 
+                /**
+                 * A manual retry of a dead saved-host tab re-reads the host, so an edit made since the tab
+                 * opened is used. Never for RECONNECTING: that is the background loop's, and must not prompt.
+                 * On any failure the tab is left as it is.
+                 */
+                fun reconnectSession(id: Long) {
+                    val summary = sessionManager.summaries.value.firstOrNull { it.id == id } ?: return
+                    val hostId = summary.hostId
+                    if (hostId == null || (summary.status != SessionStatus.FAILED && summary.status != SessionStatus.DISCONNECTED)) {
+                        sessionManager.reconnectNow(id)
+                        return
+                    }
+                    scope.launch {
+                        try {
+                            val host = hostDao.getById(hostId)
+                            sessionManager.reconnectNow(
+                                id,
+                                host?.let { resolveConnectionSpec(it, hostDao, credentialVault, this@MainActivity) },
+                            )
+                        } catch (e: Exception) {
+                            if (!e.isBiometricCancellation()) scriptRunController.reportError(
+                                unlockFailureMessage(e),
+                                title = "Couldn't unlock credential",
+                            )
+                        }
+                    }
+                }
+
                 // A selected key that no longer exists is not offered, so a deleted key can never be
                 // forwarded.
                 fun connectSaved(host: HostEntity) {
@@ -939,7 +967,7 @@ class MainActivity : FragmentActivity() {
                                                 targetSessionId = id
                                                 openTerminal()
                                             },
-                                            onReconnect = sessionManager::reconnectNow,
+                                            onReconnect = { reconnectSession(it) },
                                             onClose = sessionManager::closeSession,
                                             onOpenHosts = { selectDestination(AppDestination.HOSTS) },
                                             modifier = Modifier.weight(1f),
@@ -965,6 +993,7 @@ class MainActivity : FragmentActivity() {
                                                 editingHostId = it
                                                 push("addEdit")
                                             },
+                                            onReconnect = { reconnectSession(it) },
                                             initialSessionId = targetSessionId,
                                             sendToCurrentScripts = sendToCurrentScripts,
                                             captureScripts = captureScripts,

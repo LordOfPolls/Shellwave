@@ -115,7 +115,7 @@ internal fun SessionsSplitLayout(
                             hosts = hosts,
                             selectedId = selectedId,
                             onSelect = onSelect,
-                            onReconnect = sessionManager::reconnectNow,
+                            onReconnect = recovery.onReconnect,
                             onClose = sessionManager::closeSession,
                             modifier = Modifier.fillMaxSize(),
                         )
