@@ -72,25 +72,30 @@ class HostVerificationGate @Inject constructor() {
         fingerprint: String,
         isMismatch: Boolean
     ): Boolean =
-        runBlocking {
-            val deferred = CompletableDeferred<Boolean>()
-            inFlight[attemptToken] = deferred
-            _pending.update {
-                it + (attemptToken to HostVerificationRequest(
-                    sessionId,
-                    sessionLabel,
-                    hostname,
-                    keyType,
-                    fingerprint,
-                    isMismatch
-                ) { accepted ->
-                    if (inFlight.remove(attemptToken) != null) {
-                        _pending.update { m -> m - attemptToken }
-                        deferred.complete(accepted)
-                    }
-                })
+        try {
+            runBlocking {
+                val deferred = CompletableDeferred<Boolean>()
+                inFlight[attemptToken] = deferred
+                _pending.update {
+                    it + (attemptToken to HostVerificationRequest(
+                        sessionId,
+                        sessionLabel,
+                        hostname,
+                        keyType,
+                        fingerprint,
+                        isMismatch
+                    ) { accepted ->
+                        if (inFlight.remove(attemptToken) != null) {
+                            _pending.update { m -> m - attemptToken }
+                            deferred.complete(accepted)
+                        }
+                    })
+                }
+                deferred.await()
             }
-            deferred.await()
+        } finally {
+            // The attempt can end, and its cancel() run, before sshj's reader thread gets here.
+            if (inFlight.remove(attemptToken) != null) _pending.update { it - attemptToken }
         }
 
     /**

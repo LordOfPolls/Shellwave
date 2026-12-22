@@ -31,7 +31,7 @@ data class SignPrompt(
 
 data class SignApproval(val gate: SignatureGate, val keyLabel: String)
 
-internal class SignTarget(val owner: Any, val subtitle: String)
+internal class SignTarget(val owner: Any, val subtitle: String, val chain: ProxyChain)
 
 /**
  * The blocking bridge, as in [KeyboardInteractiveGate], between sshj/agent IO threads that need a
@@ -124,7 +124,9 @@ internal fun KeyProvider.gatedBy(approval: SignApproval?, target: SignTarget): K
         this
     } else {
         gatedKeyProvider(this) {
-            approval.gate.confirm(target.owner, SignPrompt("Sign in with ${approval.keyLabel}?", target.subtitle))
+            target.chain.prompting {
+                approval.gate.confirm(target.owner, SignPrompt("Sign in with ${approval.keyLabel}?", target.subtitle))
+            }
         }
     }
 

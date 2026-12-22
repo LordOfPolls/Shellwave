@@ -5,8 +5,12 @@ import io.github.lordofpolls.shellwave.core.crypto.CredentialVault
 import io.github.lordofpolls.shellwave.core.db.dao.HostDao
 import io.github.lordofpolls.shellwave.core.db.entities.HostEntity
 import net.schmizz.sshj.SSHClient
-import net.schmizz.sshj.connection.channel.direct.DirectConnection
+import net.schmizz.sshj.common.DisconnectReason
+import net.schmizz.sshj.transport.TransportException
 import net.schmizz.sshj.transport.verification.HostKeyVerifier
+import net.schmizz.sshj.userauth.method.ChallengeResponseProvider
+import java.io.Closeable
+import java.io.IOException
 
 /** In dial order, farthest from the target first. A bastion authenticates like any other host. */
 data class ProxyHop(
@@ -16,19 +20,98 @@ data class ProxyHop(
     val authMethod: AuthMethod
 )
 
-/** Not the final hop, which the caller owns. Empty when no jump is configured. */
-class ProxyChainResources internal constructor(
-    private val clients: List<SSHClient>,
-    private val channels: List<DirectConnection>
-) {
+private const val CLOSED_WHILE_CONNECTING = "Connection closed while connecting"
+
+/**
+ * Every client and tunnel channel one connection attempt opens, the final client included. Created
+ * before dialling so [disconnect], from any thread, also stops an attempt that is still working
+ * through its hops.
+ */
+class ProxyChain {
+    private val lock = Any()
+    private val open = mutableListOf<Closeable>()
+    private val prompting = mutableSetOf<Thread>()
+    private var closed = false
+    private var connected = false
+
+    internal fun add(resource: Closeable) = synchronized(lock) {
+        checkOpen()
+        open += resource
+    }
+
+    internal fun checkOpen() = synchronized(lock) {
+        if (closed) throw IOException(CLOSED_WHILE_CONNECTING)
+    }
+
+    internal fun markConnected() = synchronized(lock) {
+        checkOpen()
+        connected = true
+    }
+
     /**
-     * Deepest hop first, the reverse of build order: a link further out is still carrying traffic for
-     * everything dialled through it. Call only once the caller's own final-hop client is down.
-     * `runCatching` per resource, since one dead link is the common case and must not strand the rest.
+     * sshj's reader thread sits in the prompt holding the lock that tearing the transport down needs,
+     * so [disconnect] has to interrupt it first.
+     */
+    internal fun <T> prompting(block: () -> T): T {
+        val thread = Thread.currentThread()
+        synchronized(lock) {
+            checkOpen()
+            prompting += thread
+        }
+        try {
+            return block()
+        } finally {
+            synchronized(lock) {
+                prompting -= thread
+                // An interrupt landing just as the prompt returns would make sshj's reader exit
+                // without failing the attempt, so it becomes an exception instead.
+                if (closed) {
+                    Thread.interrupted()
+                    checkOpen()
+                }
+            }
+        }
+    }
+
+    internal fun guarded(method: AuthMethod): AuthMethod =
+        if (method !is AuthMethod.KeyboardInteractive) {
+            method
+        } else {
+            val inner = method.provider
+            AuthMethod.KeyboardInteractive(
+                object : ChallengeResponseProvider by inner {
+                    override fun getResponse(prompt: String, echo: Boolean): CharArray =
+                        prompting { inner.getResponse(prompt, echo) }
+                }
+            )
+        }
+
+    /**
+     * Repeatable: a client dialled late, or a thread started late, is still closed by the next call.
+     * Reverse order closes the final client, its channel, then the client carrying that. Closing the
+     * channel first waits on the jump host and the client's own disconnect message is never sent.
      */
     fun disconnect() {
-        for (i in channels.indices.reversed()) runCatching { channels[i].close() }
-        for (i in clients.indices.reversed()) runCatching { clients[i].disconnect() }
+        val toClose: List<Closeable>
+        val connecting: Boolean
+        synchronized(lock) {
+            closed = true
+            prompting.forEach { it.interrupt() }
+            toClose = open.toList()
+            connecting = !connected
+        }
+        for (resource in toClose.asReversed()) {
+            // disconnect() alone never wakes a thread waiting on key exchange, which would sit out
+            // KEX_TIMEOUT_MS with its host key prompt still up.
+            if (connecting && resource is SSHClient) {
+                runCatching {
+                    if (resource.transport.isRunning) {
+                        resource.transport.die(TransportException(DisconnectReason.BY_APPLICATION, CLOSED_WHILE_CONNECTING))
+                    }
+                }
+            }
+            runCatching { resource.close() }
+        }
     }
 }
 
@@ -37,14 +120,16 @@ class ProxyChainResources internal constructor(
  * `direct-tcpip` channel through the previous hop's authenticated client, and [finalSsh] connects
  * the same way, so a chained connection is indistinguishable from a direct one afterwards.
  *
+ * Every client, [finalSsh] included, is registered with [chain] before it is dialled, and [finalSsh]
+ * and each hop client must come from [newSshClient] with the same [chain]. On failure everything is
+ * torn down, [finalSsh] too, so the caller has nothing left to clean up.
+ *
  * One [hostKeyVerifier] covers every hop including the target, so a bastion gets no relaxed policy.
  * A background run passes BackgroundKnownHostsVerifier, which refuses synchronously on an unknown
  * or changed key; this function does not distinguish the two.
- *
- * A failure partway through tears down everything already opened, so a caller that never sees a
- * successful return owns nothing but [finalSsh].
  */
 internal fun connectChainAndAuthenticate(
+    chain: ProxyChain,
     finalSsh: SSHClient,
     hops: List<ProxyHop>,
     targetHost: String,
@@ -53,69 +138,67 @@ internal fun connectChainAndAuthenticate(
     targetAuthMethod: AuthMethod,
     hostKeyVerifier: HostKeyVerifier,
     signOwner: Any = Any(),
-): ProxyChainResources {
-    val targetSign = SignTarget(signOwner, "$targetUsername@$targetHost:$targetPort")
-    if (hops.isEmpty()) {
-        connectAndAuthenticate(
-            finalSsh,
-            targetHost,
-            targetPort,
-            targetUsername,
-            targetAuthMethod,
-            hostKeyVerifier,
-            targetSign
-        )
-        return ProxyChainResources(emptyList(), emptyList())
-    }
-    val clients = mutableListOf<SSHClient>()
-    val channels = mutableListOf<DirectConnection>()
+) {
+    val targetSign = SignTarget(signOwner, "$targetUsername@$targetHost:$targetPort", chain)
     // Agent forwarding is attached to finalSsh alone, by the caller. Each hop is its own SSHClient
     // with its own key exchange, so a jump host sees neither a forwarded channel nor a signature.
     try {
         var previous: SSHClient? = null
         for (hop in hops) {
-            val client = newSshClient()
             val prev = previous
-            val hopSign = SignTarget(signOwner, "jump host ${hop.username}@${hop.hostname}")
-            if (prev == null) {
+            // Channel before client in the list, so teardown closes the client first and its
+            // disconnect message still has the channel to travel over.
+            val channel = prev?.newDirectConnection(hop.hostname, hop.port)?.also(chain::add)
+            val client = newSshClient(chain)
+            chain.add(client)
+            val hopSign = SignTarget(signOwner, "jump host ${hop.username}@${hop.hostname}", chain)
+            if (channel == null) {
                 connectAndAuthenticate(
                     client,
                     hop.hostname,
                     hop.port,
                     hop.username,
-                    hop.authMethod,
+                    chain.guarded(hop.authMethod),
                     hostKeyVerifier,
                     hopSign
                 )
             } else {
-                val channel = prev.newDirectConnection(hop.hostname, hop.port)
-                channels += channel
                 connectViaAndAuthenticate(
                     client,
                     channel,
                     hop.username,
-                    hop.authMethod,
+                    chain.guarded(hop.authMethod),
                     hostKeyVerifier,
                     hopSign
                 )
             }
-            clients += client
             previous = client
         }
-        val finalChannel = previous!!.newDirectConnection(targetHost, targetPort)
-        channels += finalChannel
-        connectViaAndAuthenticate(
-            finalSsh,
-            finalChannel,
-            targetUsername,
-            targetAuthMethod,
-            hostKeyVerifier,
-            targetSign
-        )
-        return ProxyChainResources(clients, channels)
+        val finalChannel = previous?.newDirectConnection(targetHost, targetPort)?.also(chain::add)
+        chain.add(finalSsh)
+        if (finalChannel == null) {
+            connectAndAuthenticate(
+                finalSsh,
+                targetHost,
+                targetPort,
+                targetUsername,
+                chain.guarded(targetAuthMethod),
+                hostKeyVerifier,
+                targetSign
+            )
+        } else {
+            connectViaAndAuthenticate(
+                finalSsh,
+                finalChannel,
+                targetUsername,
+                chain.guarded(targetAuthMethod),
+                hostKeyVerifier,
+                targetSign
+            )
+        }
+        chain.markConnected()
     } catch (e: Exception) {
-        for (i in channels.indices.reversed()) runCatching { channels[i].close() }
-        for (i in clients.indices.reversed()) runCatching { clients[i].disconnect() }
+        chain.disconnect()
         throw e
     }
 }

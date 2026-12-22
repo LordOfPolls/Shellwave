@@ -58,4 +58,12 @@ internal fun sshConfig() = DefaultConfig().apply {
     }
 }
 
-internal fun newSshClient() = SSHClient(sshConfig())
+internal fun newSshClient(chain: ProxyChain): SSHClient =
+    object : SSHClient(sshConfig()) {
+        // Runs once the socket exists but before the ident exchange, which would block forever on a
+        // silent server if the chain was disconnected before the socket did.
+        override fun onConnect() {
+            chain.checkOpen()
+            super.onConnect()
+        }
+    }

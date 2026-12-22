@@ -107,7 +107,10 @@ open class SshConnection(
     private val onAgentForwardingRefused: () -> Unit = {},
 ) : TerminalOutput() {
 
-    private val ssh = newSshClient()
+    // Owns `ssh` and every jump client connect() dials, so disconnect() also stops a connect() still
+    // in flight.
+    private val chain = ProxyChain()
+    private val ssh = newSshClient(chain)
     private var session: Session? = null
     @Volatile
     private var shell: Session.Shell? = null
@@ -122,11 +125,6 @@ open class SshConnection(
     private var agentOpener: AgentChannelOpener? = null
     private val agentJobs = ConcurrentHashMap.newKeySet<Job>()
     private val agentChannels = ConcurrentHashMap.newKeySet<AgentChannel>()
-
-    // Every intermediate SSHClient/DirectConnection connect() built to reach `ssh` through, empty
-    // for the common no-jump case. Torn down by disconnect() after `ssh` itself, since those
-    // intermediates are still carrying its traffic until that point.
-    private var chainResources: ProxyChainResources = ProxyChainResources(emptyList(), emptyList())
 
     // Keyed by PortForwardEntity.id rather than bind port, since SessionManager always addresses a
     // forward by its stored row id.
@@ -273,7 +271,8 @@ open class SshConnection(
         withContext(Dispatchers.IO) {
             // Connect + authenticate is shared with ScriptRunner's headless capture. Everything
             // below (PTY, shell, reader loop) is interactive-only.
-            chainResources = connectChainAndAuthenticate(
+            connectChainAndAuthenticate(
+                chain,
                 ssh,
                 hops,
                 host,
@@ -422,7 +421,7 @@ open class SshConnection(
 
     // Forget before cancelling, or a channel can arrive mid-teardown and start a loop nothing will
     // cancel. Cancelling a job cannot interrupt a loop blocked in a channel read, and a reader that
-    // ends on a clean EOF never reaches ssh.disconnect(), so the serve loops are ended here.
+    // ends on a clean EOF never reaches chain.disconnect(), so the serve loops are ended here.
     // Closing the input stream is a local EOF that frees the read at once; channel.close() alone
     // waits for the peer's reply, which a hostile server can withhold. If the server then sends more
     // on that channel, sshj fails the transport: harmless at teardown, and on the refusal path only a
@@ -571,7 +570,7 @@ open class SshConnection(
      *
      * Callers reach this from a Compose onClick on the main thread and must not block, and the teardown
      * is blocking socket I/O, so the work goes to `Dispatchers.IO` like [write]'s. Without that,
-     * `ssh.disconnect()` throws `NetworkOnMainThreadException`, [runCatching] swallows it, and the
+     * `chain.disconnect()` throws `NetworkOnMainThreadException`, [runCatching] swallows it, and the
      * socket is never closed: the app drops the session from its UI while the server keeps the TCP
      * connection and its shell alive indefinitely.
      */
@@ -580,7 +579,7 @@ open class SshConnection(
         readerJob?.cancel()
         endAgentForwarding()
         // Eager, for a prompt "Stop logging"-on-close; the reader loop's own `finally` closes it
-        // too (idempotent) for the case a blocked read doesn't unblock until ssh.disconnect() below
+        // too (idempotent) for the case a blocked read doesn't unblock until chain.disconnect() below
         // actually tears down the socket.
         closeLogging()
         scope.launch(Dispatchers.IO) {
@@ -592,10 +591,7 @@ open class SshConnection(
             shell = null
             runCatching { s?.close() }
             runCatching { session?.close() }
-            runCatching { ssh.disconnect() }
-            // After `ssh` itself, per ProxyChainResources.disconnect's ordering. A no-op with no
-            // hops.
-            runCatching { chainResources.disconnect() }
+            chain.disconnect()
         }
     }
 

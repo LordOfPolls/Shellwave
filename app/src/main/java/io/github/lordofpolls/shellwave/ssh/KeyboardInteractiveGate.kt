@@ -64,25 +64,30 @@ class KeyboardInteractiveGate @Inject constructor() {
         prompt: String,
         echo: Boolean
     ): String =
-        runBlocking {
-            val deferred = CompletableDeferred<String>()
-            inFlight[token] = deferred
-            val sessionLabel = labels[token] ?: ""
-            _pending.update {
-                it + (token to KeyboardInteractivePrompt(
-                    sessionLabel,
-                    name,
-                    instruction,
-                    prompt,
-                    echo
-                ) { response ->
-                    if (inFlight.remove(token) != null) {
-                        _pending.update { m -> m - token }
-                        deferred.complete(response)
-                    }
-                })
+        try {
+            runBlocking {
+                val deferred = CompletableDeferred<String>()
+                inFlight[token] = deferred
+                val sessionLabel = labels[token] ?: ""
+                _pending.update {
+                    it + (token to KeyboardInteractivePrompt(
+                        sessionLabel,
+                        name,
+                        instruction,
+                        prompt,
+                        echo
+                    ) { response ->
+                        if (inFlight.remove(token) != null) {
+                            _pending.update { m -> m - token }
+                            deferred.complete(response)
+                        }
+                    })
+                }
+                deferred.await()
             }
-            deferred.await()
+        } finally {
+            // An interrupted runBlocking never resumes its body, and nobody cancel()s a hop's provider.
+            if (inFlight.remove(token) != null) _pending.update { it - token }
         }
 
     /**

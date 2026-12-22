@@ -149,8 +149,8 @@ constructor(
     ): CaptureResult =
         withContext(Dispatchers.IO) {
             SupportPreferences.recordUse(context)
-            val ssh = newSshClient()
-            var chainResources: ProxyChainResources = ProxyChainResources(emptyList(), emptyList())
+            val chain = ProxyChain()
+            val ssh = newSshClient(chain)
             var timedOut = false
             try {
                 coroutineScope {
@@ -159,11 +159,12 @@ constructor(
                     val watchdog = launch {
                         delay(CAPTURE_TIMEOUT_MS)
                         timedOut = true
-                        runCatching { ssh.disconnect() }
+                        chain.disconnect()
                     }
                     try {
                         // hops is empty for the common no-jump case, where this is a plain connect.
-                        chainResources = connectChainAndAuthenticate(
+                        connectChainAndAuthenticate(
+                            chain,
                             ssh,
                             hops,
                             hostname,
@@ -203,9 +204,7 @@ constructor(
                     )
                 }
             } finally {
-                runCatching { ssh.disconnect() }
-                // After ssh itself, per ProxyChainResources.disconnect's doc; no-op with no hops.
-                runCatching { chainResources.disconnect() }
+                chain.disconnect()
             }
         }
 }
