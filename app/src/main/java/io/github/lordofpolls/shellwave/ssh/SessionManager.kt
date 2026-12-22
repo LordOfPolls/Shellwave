@@ -5,6 +5,7 @@ import android.content.Intent
 import android.os.SystemClock
 import androidx.annotation.VisibleForTesting
 import androidx.core.content.ContextCompat
+import com.termux.terminal.TerminalEmulator
 import dagger.hilt.android.qualifiers.ApplicationContext
 import io.github.lordofpolls.shellwave.core.db.dao.ColorSchemeDao
 import io.github.lordofpolls.shellwave.core.db.dao.HostDao
@@ -28,10 +29,11 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
@@ -90,7 +92,7 @@ data class TerminalSize(val cols: Int, val rows: Int, val cellWidthPx: Int, val 
  * current [SshConnection] for this id - stable while connected, replaced wholesale on a
  * reconnect (a new TCP connection means a new PTY and a new [com.termux.terminal.TerminalEmulator]
  * - there is no way to hand the old shell's buffer to a new one, so a reconnect starts a fresh
- * screen, same as any other terminal app after a dropped connection).
+ * screen; [lastEmulator] only keeps the old one on show until then).
  */
 data class SessionSummary(
     val id: Long,
@@ -129,6 +131,16 @@ data class SessionSummary(
     val tunnels: List<TunnelStatus> = emptyList(),
     /** True only while keys are really being offered on this connection: not refused, not dropped. */
     val agentForwarding: Boolean = false,
+    val failure: ConnectFailureInfo? = null,
+    /** `elapsedRealtime` stamp of the current attempt, on the session so a tab switch or rotation doesn't restart the count. */
+    val attemptStartedAtElapsedRealtime: Long = 0,
+    /** Non-null only while waiting out a backoff delay. */
+    val nextRetryAtElapsedRealtime: Long? = null,
+    /**
+     * The previous connection's screen, kept through a drop, a failed retry and a tab switch so the
+     * terminal doesn't blank. Null once a new connection is live, and for a session that never was.
+     */
+    val lastEmulator: TerminalEmulator? = null,
 )
 
 /**
@@ -221,6 +233,12 @@ constructor(
         // cleared again by handleDisconnected(), the same "fresh per attempt" convention as the
         // colour and profile fields above.
         @Volatile var tunnels: Map<Long, TunnelStatus> = emptyMap(),
+        @Volatile var failure: ConnectFailureInfo? = null,
+        @Volatile var attemptStartedAt: Long = 0,
+        @Volatile var nextRetryAt: Long? = null,
+        @Volatile var lastEmulator: TerminalEmulator? = null,
+        // Conflated: several taps while one retry is pending are still one retry.
+        val retryNow: Channel<Unit> = Channel(Channel.CONFLATED),
         // Bumped at the start of every attemptConnect() (a fresh connect or a reconnect) and again
         // by handleDisconnected(): see attemptConnect's comment on why this exists.
         val generation: AtomicLong = AtomicLong(0),
@@ -297,12 +315,32 @@ constructor(
      */
     fun reconnectNow(id: Long) {
         val entry = entries[id] ?: return
-        if (entry.status == SessionStatus.CONNECTING || entry.status == SessionStatus.RECONNECTING || entry.status == SessionStatus.CONNECTED) return
+        // The backoff loop owns the attempt while RECONNECTING; cancelling it could kill one already
+        // past its wait, so cut the wait short instead.
+        if (entry.status == SessionStatus.RECONNECTING) {
+            entry.retryNow.trySend(Unit)
+            return
+        }
+        if (!claimAttempt(entry, SessionStatus.DISCONNECTED, SessionStatus.FAILED)) return
         entry.backoffJob?.cancel()
         entry.connection.stopAllForwards() // release bound ports before disconnect()'s async teardown gets to it - see this method's doc
-        entry.connection.disconnect() // the old, dead connection - freshen up before retrying it
-        entry.connection = connectionFactory(entry.id)
+        freshConnection(entry)
         managerScope.launch { attemptConnect(entry) }
+    }
+
+    // The status flip is the claim: the backoff loop and a manual retry can race, and only the one
+    // that moves the entry out of [from] may start an attempt.
+    private fun claimAttempt(entry: Entry, vararg from: SessionStatus): Boolean =
+        synchronized(entry) {
+            if (entry.status !in from) return false
+            entry.status = SessionStatus.CONNECTING
+            true
+        }
+
+    private fun freshConnection(entry: Entry) {
+        entry.connection.disconnect() // the old, dead connection - freshen up before retrying it
+        entry.lastEmulator = entry.lastEmulator ?: entry.connection.emulatorOrNull
+        entry.connection = connectionFactory(entry.id)
     }
 
     /**
@@ -318,6 +356,7 @@ constructor(
         val entry = entries.remove(id) ?: return
         sessionAlerts.forget(id)
         entry.backoffJob?.cancel()
+        entry.lastEmulator = null
         entry.agentKeys = emptyList()
         entry.connection.disconnect()
         signApprovalsOf(entry.spec.authMethod, entry.spec.proxyHops).firstOrNull()?.gate?.cancel(entry.connection)
@@ -513,10 +552,13 @@ constructor(
     // Reasoned from the code, not reproduced: hitting the window needs sub-millisecond timing that
     // typing `exit` into a connected shell doesn't exercise. myGeneration is snapshotted before
     // connect(); handleDisconnected() bumps it, so the promotion only lands if nothing intervened.
-    private suspend fun attemptConnect(entry: Entry) {
+    private suspend fun attemptConnect(entry: Entry, autoRetry: Boolean = false) {
         val size = entry.lastSize ?: return
         val myGeneration = entry.generation.incrementAndGet()
         entry.status = SessionStatus.CONNECTING
+        entry.attemptStartedAt = SystemClock.elapsedRealtime()
+        entry.nextRetryAt = null
+        entry.failure = null
         entry.error = null
         entry.agentRefused = false
         entry.signRefusedByUser = false
@@ -591,6 +633,7 @@ constructor(
                 // loses the CONNECTED race must not leave a connect instant behind either, or a
                 // dead session would show a running clock.
                 entry.connectedAtElapsedRealtime = SystemClock.elapsedRealtime()
+                entry.lastEmulator = null
                 // No-ops unless this session was reported dropped, so a first connect stays quiet.
                 sessionAlerts.reconnected(entry.id, entry.label)
             }
@@ -619,7 +662,11 @@ constructor(
             val droppedKeys = !entry.connectedOnce && entry.agentKeys.isNotEmpty()
             if (droppedKeys) entry.agentKeys = emptyList()
             if (entry.generation.get() == myGeneration) {
-                entry.status = SessionStatus.FAILED
+                // Auto-retries go straight back to RECONNECTING so the UI never shows the failure
+                // between two attempts. A refusal the user caused isn't retried, so it is FAILED.
+                entry.status =
+                    if (autoRetry && !entry.signRefusedByUser) SessionStatus.RECONNECTING else SessionStatus.FAILED
+                entry.failure = connectFailureInfo(e, entry.spec.hostname, entry.spec.port)
                 // On the error line the user is reading: a notice here can sit behind the keyboard.
                 entry.error = describeConnectFailure(e, entry.spec.authMethod) +
                         if (droppedKeys) "\n$AGENT_OFF_FOR_TAB" else ""
@@ -673,21 +720,17 @@ constructor(
     private suspend fun reconnectWithBackoff(entry: Entry) {
         var delayMs = RECONNECT_INITIAL_DELAY_MS
         while (true) {
-            delay(delayMs)
+            entry.retryNow.tryReceive() // a tap from before this wait began
+            entry.nextRetryAt = SystemClock.elapsedRealtime() + delayMs
+            publish()
+            withTimeoutOrNull(delayMs) { entry.retryNow.receive() }
             if (entries[entry.id] !== entry) return // closed, or replaced by a manual reconnect
-            if (entry.status != SessionStatus.RECONNECTING) return
-            entry.connection.disconnect() // the old, dead connection - freshen up before retrying it
-            entry.connection = connectionFactory(entry.id)
-            attemptConnect(entry)
+            if (!claimAttempt(entry, SessionStatus.RECONNECTING)) return
+            freshConnection(entry)
+            attemptConnect(entry, autoRetry = true)
             if (entry.status == SessionStatus.CONNECTED) return
             if (entries[entry.id] !== entry) return
             if (entry.signRefusedByUser) return
-            if (entry.status != SessionStatus.RECONNECTING) {
-                // attemptConnect() failed outright (SessionStatus.FAILED) instead of dying via
-                // onDisconnected: keep retrying on the same backoff instead of stopping silently.
-                entry.status = SessionStatus.RECONNECTING
-                publish()
-            }
             delayMs = (delayMs * 2).coerceAtMost(RECONNECT_MAX_DELAY_MS)
         }
     }
@@ -709,6 +752,10 @@ constructor(
                         it.keyBarLayoutId,
                         it.tunnels.values.toList(),
                         it.status == SessionStatus.CONNECTED && it.agentKeys.isNotEmpty() && !it.agentRefused,
+                        it.failure,
+                        it.attemptStartedAt,
+                        it.nextRetryAt,
+                        it.lastEmulator,
                     )
                 }
     }

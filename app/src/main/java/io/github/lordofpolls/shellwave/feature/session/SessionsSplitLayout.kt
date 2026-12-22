@@ -56,6 +56,7 @@ internal fun SessionsSplitLayout(
     onSelect: (Long) -> Unit,
     summaries: List<SessionSummary>,
     hosts: List<HostEntity>,
+    recovery: SessionRecovery,
     sessionManager: SessionManager,
     terminalProfile: TerminalProfileEntity?,
     terminalProfileDao: TerminalProfileDao,
@@ -79,6 +80,7 @@ internal fun SessionsSplitLayout(
                 fileTransferController = fileTransferController,
                 searchController = searchController,
                 pinchedFontSizes = pinchedFontSizes,
+                recovery = recovery,
                 modifier = Modifier.fillMaxSize(),
             )
         } else if (isWide && fullWidthTerminal) {
@@ -95,6 +97,7 @@ internal fun SessionsSplitLayout(
                     fileTransferController = fileTransferController,
                     searchController = searchController,
                     pinchedFontSizes = pinchedFontSizes,
+                    recovery = recovery,
                     showLayoutToggle = true,
                     fullWidthTerminal = fullWidthTerminal,
                     onToggleFullWidth = onToggleFullWidth,
@@ -130,6 +133,7 @@ internal fun SessionsSplitLayout(
                                 fileTransferController = fileTransferController,
                                 searchController = searchController,
                                 pinchedFontSizes = pinchedFontSizes,
+                                recovery = recovery,
                                 showLayoutToggle = isWide,
                                 fullWidthTerminal = fullWidthTerminal,
                                 onToggleFullWidth = onToggleFullWidth,
@@ -214,6 +218,7 @@ private fun SessionListPane(
 @Composable
 private fun TabletopSessionLayout(
     hingeBoundsPx: Rect,
+    recovery: SessionRecovery,
     sessionId: Long,
     sessionManager: SessionManager,
     terminalProfile: TerminalProfileEntity?,
@@ -247,6 +252,7 @@ private fun TabletopSessionLayout(
                     fileTransferController = fileTransferController,
                     searchController = searchController,
                     pinchedFontSizes = pinchedFontSizes,
+                    recovery = recovery,
                     terminalHeight = terminalHeight,
                     preKeyBarGap = hingeGap,
                     modifier = Modifier.fillMaxSize(),
@@ -266,6 +272,7 @@ private fun TabletopSessionLayout(
                     fileTransferController = fileTransferController,
                     searchController = searchController,
                     pinchedFontSizes = pinchedFontSizes,
+                    recovery = recovery,
                     modifier = Modifier.fillMaxSize(),
                 )
             }

@@ -107,4 +107,33 @@ class ConnectFailureTest {
     fun anExceptionWithNoMessage_doesNotRenderNull() {
         assertEquals("Connection failed", describeConnectFailure(RuntimeException(), password))
     }
+
+    @Test
+    fun classification_followsTheException_notTheDisplayString() {
+        assertEquals(FailureKind.REFUSED, classifyConnectFailure(ConnectException("x")))
+        assertEquals(FailureKind.TIMED_OUT, classifyConnectFailure(SocketTimeoutException("connect timed out")))
+        assertEquals(FailureKind.UNKNOWN_HOST, classifyConnectFailure(UnknownHostException("nope")))
+        assertEquals(FailureKind.AUTH, classifyConnectFailure(UserAuthException("Exhausted available authentication methods")))
+        assertEquals(FailureKind.AUTH, classifyConnectFailure(UserAuthException("anything else")))
+        assertEquals(
+            FailureKind.SIGN_REFUSED,
+            classifyConnectFailure(UserAuthException("no", SignatureRefused(SignRefusal.TIMED_OUT))),
+        )
+        assertEquals(FailureKind.OTHER, classifyConnectFailure(RuntimeException("Connection refused")))
+    }
+
+    @Test
+    fun headings_nameTheTarget() {
+        assertEquals("Couldn't reach 1.1.1.1:22", failureHeading(FailureKind.TIMED_OUT, "1.1.1.1", 22))
+        assertEquals("Couldn't find nas.lan", failureHeading(FailureKind.UNKNOWN_HOST, "nas.lan", 22))
+        assertEquals("Couldn't sign in to nas.lan:2222", failureHeading(FailureKind.AUTH, "nas.lan", 2222))
+    }
+
+    @Test
+    fun details_areClassAndMessageOnly() {
+        val info = connectFailureInfo(ConnectException("Connection refused"), "h", 22)
+
+        assertEquals("java.net.ConnectException: Connection refused", info.details)
+        assertEquals("java.lang.RuntimeException", connectFailureInfo(RuntimeException(), "h", 22).details)
+    }
 }

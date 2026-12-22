@@ -1,0 +1,239 @@
+package io.github.lordofpolls.shellwave.feature.session
+
+import android.content.ClipData
+import android.os.Build
+import android.os.SystemClock
+import android.widget.Toast
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.ClipEntry
+import androidx.compose.ui.platform.LocalClipboard
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import io.github.lordofpolls.shellwave.core.db.entities.HostEntity
+import io.github.lordofpolls.shellwave.feature.glance.wakeHostWithToast
+import io.github.lordofpolls.shellwave.ssh.FailureKind
+import io.github.lordofpolls.shellwave.ssh.SessionStatus
+import io.github.lordofpolls.shellwave.ssh.SessionSummary
+import io.github.lordofpolls.shellwave.ui.design.CollapsibleSection
+import io.github.lordofpolls.shellwave.ui.design.MachineText
+import io.github.lordofpolls.shellwave.ui.design.StatusMarker
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+
+// A connect that finishes inside this window never shows the panel, so a quick one doesn't flash it.
+private const val PANEL_DELAY_MS = 300L
+private const val SLOW_REPLY_MS = 5_000L
+
+/** What the failure panel needs beyond the summary: the host row for its second button. */
+internal class SessionRecovery(val hosts: List<HostEntity>, val onEditHost: (hostId: Long) -> Unit)
+
+@Composable
+private fun rememberElapsedRealtime(): Long {
+    val now by produceState(SystemClock.elapsedRealtime()) {
+        while (true) {
+            delay(1_000)
+            value = SystemClock.elapsedRealtime()
+        }
+    }
+    return now
+}
+
+@Composable
+private fun PanelFrame(content: @Composable () -> Unit) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.surface)
+            .verticalScroll(rememberScrollState())
+            .padding(24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
+    ) { content() }
+}
+
+/** Centred over a terminal with nothing on it yet. Callers show it only for CONNECTING and FAILED. */
+@Composable
+internal fun SessionStatusPanel(
+    summary: SessionSummary,
+    name: String,
+    recovery: SessionRecovery,
+    onRetry: () -> Unit,
+    onCancel: () -> Unit,
+) {
+    when (summary.status) {
+        SessionStatus.CONNECTING -> ConnectingPanel(summary, name, onCancel)
+        SessionStatus.FAILED -> FailedPanel(summary, recovery, onRetry)
+        else -> Unit
+    }
+}
+
+@Composable
+private fun ConnectingPanel(summary: SessionSummary, name: String, onCancel: () -> Unit) {
+    val since = summary.attemptStartedAtElapsedRealtime
+    val now = rememberElapsedRealtime()
+    var visible by remember(since) { mutableStateOf(SystemClock.elapsedRealtime() - since >= PANEL_DELAY_MS) }
+    LaunchedEffect(since) {
+        if (!visible) {
+            delay((PANEL_DELAY_MS - (SystemClock.elapsedRealtime() - since)).coerceAtLeast(0))
+            visible = true
+        }
+    }
+    if (!visible) return
+    val elapsedMs = now - since
+    PanelFrame {
+        Text(
+            name,
+            style = MaterialTheme.typography.titleMedium,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.semantics { heading() },
+        )
+        MachineText(summary.label, style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center)
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            CircularProgressIndicator(
+                modifier = Modifier
+                    .size(16.dp)
+                    .clearAndSetSemantics {},
+                strokeWidth = 2.dp,
+            )
+            Text("Connecting…", style = MaterialTheme.typography.bodyMedium)
+            // Hidden from TalkBack: a counter it reads out every second drowns everything else.
+            Text(
+                "${(elapsedMs / 1_000).coerceAtLeast(0)}s",
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.clearAndSetSemantics {},
+            )
+        }
+        if (elapsedMs >= SLOW_REPLY_MS) {
+            Text(
+                "Still waiting for a reply",
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+            )
+        }
+        OutlinedButton(onClick = onCancel) { Text("Cancel") }
+    }
+}
+
+@Composable
+private fun FailedPanel(summary: SessionSummary, recovery: SessionRecovery, onRetry: () -> Unit) {
+    val failure = summary.failure
+    val host = summary.hostId?.let { id -> recovery.hosts.firstOrNull { it.id == id } }
+    val context = LocalContext.current
+    val clipboard = LocalClipboard.current
+    val scope = rememberCoroutineScope()
+    PanelFrame {
+        StatusMarker(SessionStatus.FAILED)
+        Text(
+            failure?.heading ?: "Couldn't connect",
+            style = MaterialTheme.typography.titleMedium,
+            color = MaterialTheme.colorScheme.error,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.semantics { heading() },
+        )
+        Text(
+            summary.error ?: "Connection failed",
+            style = MaterialTheme.typography.bodyMedium,
+            textAlign = TextAlign.Center,
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(onClick = onRetry) { Text("Retry") }
+            when {
+                failure?.kind == FailureKind.TIMED_OUT && host?.macAddress != null ->
+                    OutlinedButton(onClick = { scope.launch { wakeHostWithToast(context, host.id) } }) {
+                        Text("Wake host")
+                    }
+
+                summary.hostId != null ->
+                    OutlinedButton(onClick = { recovery.onEditHost(summary.hostId) }) { Text("Edit host") }
+            }
+        }
+        if (failure != null) {
+            CollapsibleSection("Details", modifier = Modifier.fillMaxWidth()) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    MachineText(failure.details, style = MaterialTheme.typography.bodySmall)
+                    TextButton(onClick = {
+                        scope.launch {
+                            clipboard.setClipEntry(
+                                ClipEntry(ClipData.newPlainText("Connection failure", failure.details))
+                            )
+                        }
+                        // Android 13+ confirms clipboard writes itself.
+                        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+                            Toast.makeText(context, "Copied", Toast.LENGTH_SHORT).show()
+                        }
+                    }) { Text("Copy") }
+                }
+            }
+        }
+    }
+}
+
+/** Above a dimmed terminal that still has the last connection's output on it. Nothing for CONNECTED. */
+@Composable
+internal fun SessionStatusBar(summary: SessionSummary, onRetry: () -> Unit) {
+    val now = rememberElapsedRealtime()
+    val (text, action) =
+        when (summary.status) {
+            SessionStatus.RECONNECTING -> {
+                val seconds = summary.nextRetryAtElapsedRealtime?.let { (it - now + 999) / 1_000 }
+                (if (seconds != null && seconds > 0) "Connection lost. Retrying in ${seconds}s" else "Connection lost. Retrying") to "Retry now"
+            }
+
+            SessionStatus.CONNECTING -> "Reconnecting…" to null
+            SessionStatus.DISCONNECTED -> "Session ended" to "Reconnect"
+            SessionStatus.FAILED -> (summary.error ?: "Connection failed") to "Retry"
+            SessionStatus.CONNECTED -> return
+        }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+            .padding(horizontal = 12.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text,
+            style = MaterialTheme.typography.bodySmall,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        if (action != null) TextButton(onClick = onRetry) { Text(action) }
+    }
+}

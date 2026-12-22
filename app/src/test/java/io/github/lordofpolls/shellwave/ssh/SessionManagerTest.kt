@@ -5,6 +5,9 @@ import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
 import android.content.SharedPreferences
+import com.termux.terminal.TerminalEmulator
+import com.termux.terminal.TerminalOutput
+import com.termux.terminal.TerminalSessionClient
 import io.github.lordofpolls.shellwave.core.db.dao.ColorSchemeDao
 import io.github.lordofpolls.shellwave.core.db.dao.HostDao
 import io.github.lordofpolls.shellwave.core.db.dao.PortForwardDao
@@ -22,9 +25,12 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.runBlocking
 import net.schmizz.sshj.transport.verification.HostKeyVerifier
+import net.schmizz.sshj.userauth.UserAuthException
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
@@ -162,6 +168,10 @@ private class FakeSshConnection(
     @Volatile
     var agentKeysSeen: List<AgentKey>? = null
 
+    /** Stands in for the emulator a real connect() builds; the field has a private setter. */
+    @Volatile
+    var emulatorOnConnect: TerminalEmulator? = null
+
     override suspend fun connect(
         host: String,
         port: Int,
@@ -181,6 +191,9 @@ private class FakeSshConnection(
         connectStarted = true
         connectGate.await()
         connectError?.let { throw it }
+        emulatorOnConnect?.let {
+            SshConnection::class.java.getDeclaredField("emulator").apply { isAccessible = true }.set(this, it)
+        }
     }
 
     override fun disconnect() {
@@ -414,9 +427,9 @@ class SessionManagerTest {
         )
     }
 
-    /** `reconnectNow` must not touch a session that's mid-connect, already connected, or already retrying. */
+    /** `reconnectNow` must not touch a session that's mid-connect or already connected. */
     @Test
-    fun reconnectNow_noOpsWhileConnectingReconnectingOrConnected() {
+    fun reconnectNow_noOpsWhileConnectingOrConnected() {
         val tempDir = createTempDir()
         val manager = newManager(tempDir)
         val factoryCalls = AtomicInteger(0)
@@ -444,12 +457,133 @@ class SessionManagerTest {
 
         manager.reconnectNow(id) // status is CONNECTED -> must no-op too
         assertEquals(callsBefore, factoryCalls.get())
+    }
 
-        handleDisconnected(manager, id, clean = false) // unclean drop -> RECONNECTING
-        assertEquals(SessionStatus.RECONNECTING, summaryOf(manager, id).status)
-        callsBefore = factoryCalls.get()
-        manager.reconnectNow(id) // status is RECONNECTING -> must no-op too
-        assertEquals(callsBefore, factoryCalls.get())
+    private fun emulator(): TerminalEmulator = TerminalEmulator(
+        object : TerminalOutput() {
+            override fun write(data: ByteArray, offset: Int, count: Int) {}
+            override fun titleChanged(oldTitle: String?, newTitle: String?) {}
+            override fun onCopyTextToClipboard(text: String?) {}
+            override fun onPasteTextFromClipboard() {}
+            override fun onBell() {}
+            override fun onColorsChanged() {}
+        },
+        20, 4, 0, 0, 100,
+        object : TerminalSessionClient {
+            override fun onTerminalCursorStateChange(state: Boolean) {}
+            override fun getTerminalCursorStyle(): Int? = null
+            override fun logError(tag: String, message: String) {}
+            override fun logWarn(tag: String, message: String) {}
+            override fun logInfo(tag: String, message: String) {}
+            override fun logDebug(tag: String, message: String) {}
+            override fun logVerbose(tag: String, message: String) {}
+        },
+    )
+
+    /** "Retry now" during the backoff wait cuts it short and starts one attempt, however often it is tapped. */
+    @Test
+    fun retryNow_duringBackoff_startsExactlyOneAttempt() {
+        val tempDir = createTempDir()
+        val manager = newManager(tempDir)
+        val connections = CopyOnWriteArrayList<FakeSshConnection>()
+        manager.connectionFactory = { _ ->
+            FakeSshConnection(CoroutineScope(SupervisorJob() + Dispatchers.Default), FakeContext(tempDir))
+                .also {
+                    connections += it
+                    // The retry is held in flight so a second attempt would be visible beside it.
+                    if (connections.size == 1) it.connectGate.complete(Unit)
+                }
+        }
+        val id = manager.openSession(spec())
+        manager.beginConnectIfNeeded(id, 80, 24, 8, 16)
+        waitUntil(message = "timed out waiting for CONNECTED") { summaryOf(manager, id).status == SessionStatus.CONNECTED }
+
+        handleDisconnected(manager, id, clean = false)
+        waitUntil(message = "timed out waiting for the backoff wait") { summaryOf(manager, id).nextRetryAtElapsedRealtime != null }
+        val tapped = System.nanoTime()
+        repeat(3) { manager.reconnectNow(id) }
+        waitUntil(message = "timed out waiting for the retry") { connections.size == 2 && connections[1].connectStarted }
+        assertTrue("the 2s wait should have been cut short", (System.nanoTime() - tapped) / 1_000_000 < 1_500)
+
+        manager.reconnectNow(id) // CONNECTING now -> no-op
+        Thread.sleep(200)
+        assertEquals(2, connections.size)
+        assertEquals(SessionStatus.CONNECTING, summaryOf(manager, id).status)
+
+        connections[1].connectGate.complete(Unit)
+        waitUntil(message = "timed out waiting for CONNECTED") { summaryOf(manager, id).status == SessionStatus.CONNECTED }
+        Thread.sleep(200)
+        assertEquals(2, connections.size)
+    }
+
+    /** The old screen survives a drop and a failed retry, and is released when a new connection takes over. */
+    @Test
+    fun lastEmulator_keptThroughAFailedRetryAndReplacedOnSuccess() {
+        val tempDir = createTempDir()
+        val manager = newManager(tempDir)
+        val connections = CopyOnWriteArrayList<FakeSshConnection>()
+        val first = emulator()
+        val second = emulator()
+        manager.connectionFactory = { _ ->
+            FakeSshConnection(CoroutineScope(SupervisorJob() + Dispatchers.Default), FakeContext(tempDir)).also {
+                connections += it
+                when (connections.size) {
+                    1 -> it.emulatorOnConnect = first
+                    2 -> it.connectError = java.io.IOException("boom")
+                    else -> it.emulatorOnConnect = second
+                }
+                it.connectGate.complete(Unit)
+            }
+        }
+        val id = manager.openSession(spec())
+        manager.beginConnectIfNeeded(id, 80, 24, 8, 16)
+        waitUntil(message = "timed out waiting for CONNECTED") { summaryOf(manager, id).status == SessionStatus.CONNECTED }
+        assertSame(first, summaryOf(manager, id).connection.emulatorOrNull)
+        assertNull(summaryOf(manager, id).lastEmulator)
+
+        handleDisconnected(manager, id, clean = false)
+        waitUntil(message = "timed out waiting for the backoff wait") { summaryOf(manager, id).nextRetryAtElapsedRealtime != null }
+        manager.reconnectNow(id)
+        waitUntil(message = "timed out waiting for the failed retry") {
+            summaryOf(manager, id).let { it.failure != null && it.nextRetryAtElapsedRealtime != null }
+        }
+        val failed = summaryOf(manager, id)
+        assertEquals(SessionStatus.RECONNECTING, failed.status)
+        assertSame(first, failed.lastEmulator)
+        assertEquals("Couldn't connect to example.invalid:22", failed.failure?.heading)
+
+        manager.reconnectNow(id)
+        waitUntil(message = "timed out waiting for CONNECTED") { summaryOf(manager, id).status == SessionStatus.CONNECTED }
+        val live = summaryOf(manager, id)
+        assertSame(second, live.connection.emulatorOrNull)
+        assertNull(live.lastEmulator)
+    }
+
+    /** A signature the user refused is not retried on a timer, and surfaces as FAILED instead of RECONNECTING. */
+    @Test
+    fun refusedSignature_endsTheBackoffAsFailed() {
+        val tempDir = createTempDir()
+        val manager = newManager(tempDir)
+        val connections = CopyOnWriteArrayList<FakeSshConnection>()
+        manager.connectionFactory = { _ ->
+            FakeSshConnection(CoroutineScope(SupervisorJob() + Dispatchers.Default), FakeContext(tempDir)).also {
+                connections += it
+                if (connections.size == 2) {
+                    it.connectError = UserAuthException("no", SignatureRefused(SignRefusal.DECLINED))
+                }
+                it.connectGate.complete(Unit)
+            }
+        }
+        val id = manager.openSession(spec())
+        manager.beginConnectIfNeeded(id, 80, 24, 8, 16)
+        waitUntil(message = "timed out waiting for CONNECTED") { summaryOf(manager, id).status == SessionStatus.CONNECTED }
+        handleDisconnected(manager, id, clean = false)
+        waitUntil(message = "timed out waiting for the backoff wait") { summaryOf(manager, id).nextRetryAtElapsedRealtime != null }
+        manager.reconnectNow(id)
+        waitUntil(message = "timed out waiting for FAILED") { summaryOf(manager, id).status == SessionStatus.FAILED }
+        assertEquals(FailureKind.SIGN_REFUSED, summaryOf(manager, id).failure?.kind)
+        Thread.sleep(300)
+        assertEquals(2, connections.size)
     }
 
     /** `reconnectNow` on a DISCONNECTED or FAILED session replaces the connection and retries. */

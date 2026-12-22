@@ -961,6 +961,10 @@ class MainActivity : FragmentActivity() {
                                             sessionManager = sessionManager,
                                             hosts = hosts,
                                             onNewSession = { selectDestination(AppDestination.HOSTS) },
+                                            onEditHost = {
+                                                editingHostId = it
+                                                push("addEdit")
+                                            },
                                             initialSessionId = targetSessionId,
                                             sendToCurrentScripts = sendToCurrentScripts,
                                             captureScripts = captureScripts,

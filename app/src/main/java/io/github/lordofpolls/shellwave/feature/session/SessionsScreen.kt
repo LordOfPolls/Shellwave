@@ -4,7 +4,6 @@ import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -41,14 +40,17 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
@@ -133,6 +135,7 @@ fun SessionsScreen(
     // still renders, falling back to the host portion of its own identity string.
     hosts: List<HostEntity> = emptyList(),
     onNewSession: () -> Unit,
+    onEditHost: (hostId: Long) -> Unit = {},
     initialSessionId: Long? = null,
     // No fixed host: typed into whichever session is focused here.
     sendToCurrentScripts: List<ScriptEntity> = emptyList(),
@@ -282,24 +285,6 @@ fun SessionsScreen(
             },
         )
 
-        current?.takeIf { it.status == SessionStatus.FAILED }?.error?.let { error ->
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    error,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error,
-                    modifier = Modifier.weight(1f),
-                )
-                TextButton(onClick = { sessionManager.reconnectNow(current.id) }) { Text("Retry") }
-            }
-        }
-
         if (scriptPickerOpen && current != null) {
             ScriptPickerDialog(
                 scripts = runnableHere,
@@ -323,6 +308,7 @@ fun SessionsScreen(
             onSelect = ::selectSession,
             summaries = summaries,
             hosts = hosts,
+            recovery = remember(hosts, onEditHost) { SessionRecovery(hosts, onEditHost) },
             sessionManager = sessionManager,
             terminalProfile = terminalProfile,
             terminalProfileDao = terminalProfileDao,
@@ -364,6 +350,7 @@ internal fun SessionTabBody(
     fileTransferController: FileTransferController,
     searchController: TerminalSearchController,
     pinchedFontSizes: MutableMap<Long, TextUnit>,
+    recovery: SessionRecovery,
     modifier: Modifier = Modifier,
     terminalProfile: TerminalProfileEntity? = null,
     terminalHeight: Dp? = null,
@@ -540,17 +527,16 @@ internal fun SessionTabBody(
         }
     }
 
-    LaunchedEffect(summary.connection, summary.status) {
-        if (summary.status == SessionStatus.CONNECTING) {
-            // Fresh connection and emulator: drop the old buffer and anything pointing into it.
-            terminalEmulator = null
+    // The previous connection's screen stays up until the new one has an emulator of its own.
+    LaunchedEffect(summary.connection, summary.status, summary.lastEmulator) {
+        val next = summary.connection.emulatorOrNull ?: summary.lastEmulator
+        if (next !== terminalEmulator) {
+            // Scroll position and selection point into the old buffer.
             topRow = 0
             selectionState.clear()
-        } else {
-            // Not just CONNECTED: a dropped session still has a last screen to show.
-            terminalEmulator = summary.connection.emulatorOrNull
-            redrawRequests.trySend(Unit)
         }
+        terminalEmulator = next
+        redrawRequests.trySend(Unit)
     }
 
     // TerminalEmulator has no internal blink timer, only the boolean, so this loop is the schedule.
@@ -679,8 +665,13 @@ internal fun SessionTabBody(
         runCatching { localContext.startActivity(Intent(Intent.ACTION_VIEW, uri)) }
     }
 
+    val connected = summary.status == SessionStatus.CONNECTED
+    val hasOutput = (summary.connection.emulatorOrNull ?: summary.lastEmulator) != null
+
     val toggleKeyboard: () -> Unit = {
-        if (imeVisible) {
+        if (!connected) {
+            // No shell to type into.
+        } else if (imeVisible) {
             keyboardController?.hide()
         } else {
             focusRequester.requestFocus()
@@ -700,6 +691,9 @@ internal fun SessionTabBody(
                 onPrevious = { jumpToSearchMatch(searchMatchIndex - 1) },
                 onClose = { searchController.hide() },
             )
+        }
+        if (hasOutput && !connected) {
+            SessionStatusBar(summary, onRetry = { sessionManager.reconnectNow(sessionId) })
         }
         Box(
             modifier =
@@ -767,7 +761,7 @@ internal fun SessionTabBody(
                             if (link != null) {
                                 detectedLink = link
                             } else {
-                                focusRequester.requestFocus()
+                                if (connected) focusRequester.requestFocus()
                                 selectionState.clear() // tapping outside a selection dismisses it, same as Android's own text selection
                             }
                         },
@@ -797,7 +791,9 @@ internal fun SessionTabBody(
                     onMeasured = { cols, rows, cellW, cellH ->
                         measuredSize = TerminalSize(cols, rows, cellW, cellH)
                     },
-                    modifier = Modifier.matchParentSize(),
+                    modifier = Modifier
+                        .matchParentSize()
+                        .alpha(if (connected) 1f else DIMMED_ALPHA),
                     fontSizeSp = fontSizeSp,
                     typeface = terminalTypeface,
                     lineHeightMultiplier = lineHeightMultiplier,
@@ -805,7 +801,8 @@ internal fun SessionTabBody(
                     selection = selectionState.selection,
                     selectionColor = selectionColor,
                 )
-                TerminalInputCapture(
+                // Not composed before there is a shell: a focused field is what opens the IME.
+                if (connected) TerminalInputCapture(
                     focusRequester = focusRequester,
                     resetKey = sessionId,
                     // Lambdas, not ::sendText: the Compose compiler memoises a local function
@@ -852,6 +849,15 @@ internal fun SessionTabBody(
                     )
                 }
             }
+            if (!hasOutput && (summary.status == SessionStatus.CONNECTING || summary.status == SessionStatus.FAILED)) {
+                SessionStatusPanel(
+                    summary = summary,
+                    name = sessionDisplayName(summary.hostId, summary.label, recovery.hosts),
+                    recovery = recovery,
+                    onRetry = { sessionManager.reconnectNow(sessionId) },
+                    onCancel = { sessionManager.closeSession(sessionId) },
+                )
+            }
             // A sibling of the gesture-bearing Box, not a descendant of it - terminalGestures
             // consumes every down on the Initial pass, which would otherwise swallow the tap.
             if (topRow < 0) {
@@ -863,7 +869,7 @@ internal fun SessionTabBody(
                         .padding(12.dp),
                 )
             }
-            if (keyBarHidden) {
+            if (keyBarHidden && connected) {
                 KeyboardKey(
                     visible = imeVisible,
                     onClick = toggleKeyboard,
@@ -894,25 +900,49 @@ internal fun SessionTabBody(
         // this one removes the weighted sibling from the equation.
         if (keyBarHidden) {
             Spacer(modifier = Modifier.imePadding())
-        } else KeyBar(
-            ctrlLatched = ctrlLatched,
-            altLatched = altLatched,
-            onCtrlToggle = { ctrlLatched = !ctrlLatched },
-            onAltToggle = { altLatched = !altLatched },
-            onSpecialKey = { keyCode -> sendSpecialKey(keyCode) },
-            // Through the same text-input path as typed IME input, so it inherits sendText's
-            // Ctrl/Alt latch behaviour.
-            onMacro = { text -> sendText(text) },
-            keyboardVisible = imeVisible,
-            onKeyboardToggle = toggleKeyboard,
-            keys = keyBarKeys,
-            rows = keyBarRows,
-            modifier = Modifier.imePadding(),
-        )
+        } else Box(
+            modifier = Modifier
+                .imePadding()
+                .then(
+                    if (connected) Modifier
+                    else Modifier
+                        .alpha(DIMMED_ALPHA)
+                        .clearAndSetSemantics { contentDescription = "Key bar, available once connected" }
+                )
+        ) {
+            KeyBar(
+                ctrlLatched = ctrlLatched,
+                altLatched = altLatched,
+                onCtrlToggle = { ctrlLatched = !ctrlLatched },
+                onAltToggle = { altLatched = !altLatched },
+                onSpecialKey = { keyCode -> sendSpecialKey(keyCode) },
+                // Through the same text-input path as typed IME input, so it inherits sendText's
+                // Ctrl/Alt latch behaviour.
+                onMacro = { text -> sendText(text) },
+                keyboardVisible = imeVisible,
+                onKeyboardToggle = toggleKeyboard,
+                keys = keyBarKeys,
+                rows = keyBarRows,
+            )
+            // Swallows touches over the dimmed keys; alpha alone would leave them live.
+            if (!connected) Box(
+                Modifier
+                    .matchParentSize()
+                    .pointerInput(Unit) {
+                        awaitPointerEventScope {
+                            while (true) awaitPointerEvent().changes.forEach { it.consume() }
+                        }
+                    }
+            )
+        }
     }
 
-    LaunchedEffect(Unit) { focusRequester.requestFocus() }
+    LaunchedEffect(connected) {
+        if (connected) focusRequester.requestFocus() else keyboardController?.hide()
+    }
 }
+
+private const val DIMMED_ALPHA = 0.4f
 
 /** Scrollback position and jump-to-bottom in one: shown only while scrolled back. */
 @Composable

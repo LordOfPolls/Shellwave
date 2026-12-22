@@ -48,3 +48,36 @@ private fun describeOtherFailure(e: Throwable, authMethod: AuthMethod): String =
         e is SocketTimeoutException -> "The server did not respond in time."
         else -> e.message ?: "Connection failed"
     }
+
+enum class FailureKind { REFUSED, TIMED_OUT, UNKNOWN_HOST, AUTH, SIGN_REFUSED, OTHER }
+
+/** What the status panel shows beyond [describeConnectFailure]'s sentence. [details] is class and message only, never credentials. */
+data class ConnectFailureInfo(val kind: FailureKind, val heading: String, val details: String)
+
+/** Mirrors [describeConnectFailure]'s own checks, on the exception, so the display wording can change freely. */
+internal fun classifyConnectFailure(e: Throwable): FailureKind =
+    when {
+        e.signRefusal() != null -> FailureKind.SIGN_REFUSED
+        e is UserAuthException -> FailureKind.AUTH
+        e is ConnectException -> FailureKind.REFUSED
+        e is UnknownHostException -> FailureKind.UNKNOWN_HOST
+        e is SocketTimeoutException -> FailureKind.TIMED_OUT
+        else -> FailureKind.OTHER
+    }
+
+internal fun failureHeading(kind: FailureKind, host: String, port: Int): String =
+    when (kind) {
+        FailureKind.REFUSED, FailureKind.TIMED_OUT -> "Couldn't reach $host:$port"
+        FailureKind.UNKNOWN_HOST -> "Couldn't find $host"
+        FailureKind.AUTH, FailureKind.SIGN_REFUSED -> "Couldn't sign in to $host:$port"
+        FailureKind.OTHER -> "Couldn't connect to $host:$port"
+    }
+
+internal fun connectFailureInfo(e: Throwable, host: String, port: Int): ConnectFailureInfo {
+    val kind = classifyConnectFailure(e)
+    return ConnectFailureInfo(
+        kind,
+        failureHeading(kind, host, port),
+        listOfNotNull(e.javaClass.name, e.message).joinToString(": "),
+    )
+}
