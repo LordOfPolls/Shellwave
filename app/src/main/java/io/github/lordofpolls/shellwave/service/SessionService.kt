@@ -21,6 +21,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
@@ -64,13 +66,14 @@ class SessionService : Service() {
         // already non-empty by the time this collector's first emission runs. startForeground()
         // must run within seconds of the service starting regardless, so build the first
         // notification straight from that current value instead of waiting on the flow.
-        startForeground(sessionManager.summaries.value)
+        startForeground(sessionManager.summaries.value.toNotificationSessions())
         scope.launch {
-            sessionManager.summaries.collect { summaries ->
-                if (summaries.isEmpty()) {
+            // Only what the notification shows: a progress step changing is no reason to re-post it.
+            sessionManager.summaries.map { it.toNotificationSessions() }.distinctUntilChanged().collect { sessions ->
+                if (sessions.isEmpty()) {
                     stopSelf()
                 } else {
-                    startForeground(summaries)
+                    startForeground(sessions)
                 }
             }
         }
@@ -88,16 +91,16 @@ class SessionService : Service() {
         super.onDestroy()
     }
 
-    private fun startForeground(summaries: List<SessionSummary>) {
+    private fun startForeground(sessions: List<NotificationSession>) {
         ServiceCompat.startForeground(
             this,
             NOTIFICATION_ID,
-            buildNotification(summaries),
+            buildNotification(sessions),
             ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
         )
     }
 
-    private fun buildNotification(summaries: List<SessionSummary>): Notification {
+    private fun buildNotification(sessions: List<NotificationSession>): Notification {
         // FLAG_ACTIVITY_NEW_TASK because this PendingIntent is built from a Service context, not an
         // Activity; MainActivity's launchMode="singleTop" (see the manifest) plus this flag means
         // tapping it redelivers to the already-running instance via onNewIntent() rather than
@@ -115,14 +118,6 @@ class SessionService : Service() {
                 Intent(this, SessionService::class.java).setAction(ACTION_DISCONNECT_ALL),
                 PendingIntent.FLAG_IMMUTABLE,
             )
-        val sessions =
-            summaries.map { s ->
-                NotificationSession(
-                    s.label,
-                    s.status,
-                    s.tunnels.count { it.state == TunnelState.RUNNING },
-                )
-            }
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_shellwave)
             .setContentTitle(notificationTitle(sessions))
@@ -142,6 +137,9 @@ class SessionService : Service() {
         manager.createNotificationChannel(channel)
     }
 }
+
+private fun List<SessionSummary>.toNotificationSessions() =
+    map { NotificationSession(it.label, it.status, it.tunnels.count { t -> t.state == TunnelState.RUNNING }) }
 
 internal data class NotificationSession(
     val label: String,

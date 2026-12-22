@@ -42,6 +42,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.onPreviewKeyEvent
@@ -667,7 +668,13 @@ internal fun SessionTabBody(
     }
 
     val connected = summary.status == SessionStatus.CONNECTED
+    val currentConnected by rememberUpdatedState(connected)
     val hasOutput = (summary.connection.emulatorOrNull ?: summary.lastEmulator) != null
+    val retainedScreenText = remember(terminalEmulator, connected) {
+        if (connected) "" else terminalEmulator?.let {
+            it.screen.getSelectedText(0, 0, it.mColumns, it.mRows)?.trimEnd()
+        }.orEmpty()
+    }
 
     val toggleKeyboard: () -> Unit = {
         if (!connected) {
@@ -723,7 +730,7 @@ internal fun SessionTabBody(
                                 cursorApp = emulator?.isCursorKeysApplicationMode ?: false,
                                 keypadApp = emulator?.isKeypadApplicationMode ?: false,
                             )
-                        if (bytes != null) {
+                        if (bytes != null && connected) {
                             summary.connection.write(bytes)
                             true
                         } else {
@@ -762,7 +769,7 @@ internal fun SessionTabBody(
                             if (link != null) {
                                 detectedLink = link
                             } else {
-                                if (connected) focusRequester.requestFocus()
+                                if (currentConnected) focusRequester.requestFocus()
                                 selectionState.clear() // tapping outside a selection dismisses it, same as Android's own text selection
                             }
                         },
@@ -801,6 +808,13 @@ internal fun SessionTabBody(
                     topRow = topRow,
                     selection = selectionState.selection,
                     selectionColor = selectionColor,
+                )
+                // TerminalInputCapture carries the screen text for a screen reader, and it is not composed
+                // without a shell. Semantics only, so it takes neither focus nor touches.
+                if (!connected && retainedScreenText.isNotEmpty()) Box(
+                    Modifier
+                        .matchParentSize()
+                        .semantics { contentDescription = "Terminal, ${summary.label}\n$retainedScreenText" }
                 )
                 // Not composed before there is a shell: a focused field is what opens the IME.
                 if (connected) TerminalInputCapture(
@@ -907,6 +921,7 @@ internal fun SessionTabBody(
                 .then(
                     if (connected) Modifier
                     else Modifier
+                        .focusProperties { canFocus = false }
                         .alpha(DIMMED_ALPHA)
                         .clearAndSetSemantics { contentDescription = "Key bar, available once connected" }
                 )

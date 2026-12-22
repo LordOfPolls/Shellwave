@@ -38,6 +38,7 @@ import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -211,7 +212,7 @@ private fun FailedPanel(summary: SessionSummary, recovery: SessionRecovery, onRe
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(onClick = onRetry) { Text("Retry") }
             when {
-                failure?.kind == FailureKind.TIMED_OUT && host?.macAddress != null ->
+                (failure?.kind == FailureKind.TIMED_OUT || failure?.kind == FailureKind.NO_ROUTE) && host?.macAddress != null ->
                     OutlinedButton(onClick = { scope.launch { wakeHostWithToast(context, host.id) } }) {
                         Text("Wake host")
                     }
@@ -245,6 +246,15 @@ private fun FailedPanel(summary: SessionSummary, recovery: SessionRecovery, onRe
 @Composable
 internal fun SessionStatusBar(summary: SessionSummary, onRetry: () -> Unit) {
     val now = rememberElapsedRealtime()
+    // What a screen reader announces: the state alone, so the countdown ticking never re-announces.
+    val announcement =
+        when (summary.status) {
+            SessionStatus.RECONNECTING -> "Connection lost. Retrying"
+            SessionStatus.CONNECTING -> "Reconnecting"
+            SessionStatus.DISCONNECTED -> "Session ended"
+            SessionStatus.FAILED -> summary.error ?: "Connection failed"
+            SessionStatus.CONNECTED -> return
+        }
     val (text, action) =
         when (summary.status) {
             SessionStatus.RECONNECTING -> {
@@ -270,7 +280,12 @@ internal fun SessionStatusBar(summary: SessionSummary, onRetry: () -> Unit) {
             style = MaterialTheme.typography.bodySmall,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f),
+            modifier = Modifier
+                .weight(1f)
+                .semantics {
+                    liveRegion = LiveRegionMode.Polite
+                    contentDescription = announcement
+                },
         )
         if (action != null) TextButton(onClick = onRetry) { Text(action) }
     }

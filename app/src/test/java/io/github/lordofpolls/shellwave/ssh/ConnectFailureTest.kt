@@ -202,4 +202,33 @@ class ConnectFailureTest {
 
         assertEquals("Nothing is listening on that port.", info.body)
     }
+
+    @Test
+    fun refusedSessionChannel_isNotBlamedOnAJumpHost() {
+        val e = OpenFailException("session", OpenFailException.Reason.ADMINISTRATIVELY_PROHIBITED, "no")
+        val direct = connectFailureInfo(e, spec(), at(0, ConnectStep.OPENING_SHELL).copy(hop = 0))
+        assertEquals(FailureKind.SESSION_REFUSED, direct.kind)
+        assertEquals("Couldn't open a shell on target:22", direct.heading)
+        assertEquals("Signed in, but the server refused a session.", direct.body)
+
+        val chained = connectFailureInfo(e, spec(bastion, inner), at(2, ConnectStep.OPENING_SHELL))
+        assertEquals("Couldn't open a shell on target:22", chained.heading)
+        assertEquals(null, chained.hostId)
+    }
+
+    @Test
+    fun noRouteToHost_isUnreachableNotRefused() {
+        val android = ConnectException("failed to connect to /10.0.0.9 (port 22): isConnected failed: EHOSTUNREACH (No route to host)")
+        val net = ConnectException("x").apply { initCause(java.net.NoRouteToHostException("Network is unreachable")) }
+        for (e in listOf(android, net, java.net.NoRouteToHostException("nope"))) {
+            val info = connectFailureInfo(e, spec(), at(2, ConnectStep.CONNECTING).copy(hop = 0))
+            assertEquals(FailureKind.NO_ROUTE, info.kind)
+            assertEquals("No route to it. It may be off or on another network.", info.body)
+        }
+        assertEquals(FailureKind.REFUSED, classifyConnectFailure(ConnectException("Connection refused")))
+        assertEquals(
+            "Could not reach the server - nothing accepted a connection on that host and port.",
+            describeConnectFailure(android, password),
+        )
+    }
 }

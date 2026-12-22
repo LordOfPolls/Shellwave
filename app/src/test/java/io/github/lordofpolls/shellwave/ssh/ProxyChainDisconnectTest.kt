@@ -13,6 +13,7 @@ import java.net.Socket
 import java.net.SocketTimeoutException
 import java.security.PublicKey
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.TimeUnit
@@ -85,6 +86,35 @@ class ProxyChainDisconnectTest {
                 assertTrue(input.read() >= 0)
                 stuck.countDown()
             }
+        }
+    }
+
+    @Test(timeout = 20_000)
+    fun progressIsConnectingThenVerifyingOnceKeyExchangeStarts() {
+        ServerSocket(0).use { server ->
+            val chain = ProxyChain()
+            val kexStarted = CountDownLatch(1)
+            Thread {
+                server.accept().use { socket ->
+                    socket.getOutputStream().apply { write("SSH-2.0-test\r\n".toByteArray()); flush() }
+                    val input = socket.getInputStream()
+                    do { val b = input.read() } while (b != '\n'.code)
+                    assertTrue(input.read() >= 0)
+                    kexStarted.countDown()
+                    Thread.sleep(10_000)
+                }
+            }.apply { isDaemon = true }.start()
+            val seen = CopyOnWriteArrayList<Pair<Int, ConnectStep>>()
+            val connecting = CompletableFuture.runAsync {
+                connectChainAndAuthenticate(
+                    chain, newSshClient(chain), listOf(hop(server.localPort)), "127.0.0.1", server.localPort,
+                    "u", AuthMethod.Password("p"), rejectAll,
+                ) { hop, step -> seen += hop to step }
+            }
+            assertTrue(kexStarted.await(5, TimeUnit.SECONDS))
+            CompletableFuture.runAsync { chain.disconnect() }.get(5, TimeUnit.SECONDS)
+            connecting.assertFailsWithIOException()
+            assertEquals(listOf(0 to ConnectStep.CONNECTING, 0 to ConnectStep.VERIFYING), seen.distinct())
         }
     }
 

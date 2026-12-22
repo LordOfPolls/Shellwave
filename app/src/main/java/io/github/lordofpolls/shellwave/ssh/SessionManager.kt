@@ -29,6 +29,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -269,7 +271,9 @@ constructor(
             specLabel(spec),
             agentKeys.toList(),
             connection,
-            SessionStatus.CONNECTING
+            SessionStatus.CONNECTING,
+            // Before the terminal is measured nothing else stamps it, and a zero reads as device uptime.
+            attemptStartedAt = SystemClock.elapsedRealtime(),
         )
         publish()
         // The entry above is visible before this starts the service, so if SessionService's
@@ -310,7 +314,8 @@ constructor(
 
     /**
      * Manual retry for a session sitting in DISCONNECTED or FAILED. [freshSpec], resolved by the
-     * caller from the saved host as it is now, replaces the stored spec only if this retry wins the claim.
+     * caller from the saved host as it is now, replaces the stored spec only if this retry wins the
+     * claim, and [agentKeys] replace the stored keys with it: a fresh spec with no keys forwards none.
      *
      * [SshConnection.stopAllForwards] runs synchronously here, before `disconnect()`, matching the
      * ordering [handleDisconnected] uses. Otherwise the old forwards are released only by
@@ -318,7 +323,7 @@ constructor(
      * connection on the next line could race the old listeners' `ServerSocket.close()` and fail with an
      * intermittent "Port already in use" on a reconnect that otherwise worked.
      */
-    fun reconnectNow(id: Long, freshSpec: ConnectionSpec? = null) {
+    internal fun reconnectNow(id: Long, freshSpec: ConnectionSpec? = null, agentKeys: List<AgentKey> = emptyList()) {
         val entry = entries[id] ?: return
         // The backoff loop owns the attempt while RECONNECTING; cancelling it could kill one already
         // past its wait, so cut the wait short instead.
@@ -328,14 +333,23 @@ constructor(
         }
         if (!claimAttempt(entry, SessionStatus.DISCONNECTED, SessionStatus.FAILED)) return
         if (freshSpec != null) {
+            // A different destination never had this tab's consent, so a failed first connect there
+            // drops the keys the way any first connect does.
+            if (!sameDestination(entry.spec, freshSpec)) entry.connectedOnce = false
             entry.spec = freshSpec
             entry.label = specLabel(freshSpec)
+            // Fail closed: keys ride in with the spec that was resolved for them, never over from the old one.
+            entry.agentKeys = agentKeys.toList()
         }
         entry.backoffJob?.cancel()
         entry.connection.stopAllForwards() // release bound ports before disconnect()'s async teardown gets to it - see this method's doc
         freshConnection(entry)
         managerScope.launch { attemptConnect(entry) }
     }
+
+    internal fun specOf(id: Long): ConnectionSpec? = entries[id]?.spec
+
+    internal fun agentKeysOf(id: Long): List<AgentKey> = entries[id]?.agentKeys.orEmpty()
 
     private fun specLabel(spec: ConnectionSpec) = "${spec.username}@${spec.hostname}:${spec.port}"
 
@@ -350,7 +364,7 @@ constructor(
 
     private fun freshConnection(entry: Entry) {
         entry.connection.disconnect() // the old, dead connection - freshen up before retrying it
-        entry.lastEmulator = entry.lastEmulator ?: entry.connection.emulatorOrNull
+        entry.lastEmulator = entry.connection.emulatorOrNull ?: entry.lastEmulator
         entry.connection = connectionFactory(entry.id)
     }
 
@@ -673,10 +687,10 @@ constructor(
             }
         } catch (e: Exception) {
             val refusal = e.signRefusal()
-            entry.signRefusedByUser = refusal == SignRefusal.DECLINED || refusal == SignRefusal.TIMED_OUT
             val droppedKeys = !entry.connectedOnce && entry.agentKeys.isNotEmpty()
             if (droppedKeys) entry.agentKeys = emptyList()
             if (entry.generation.get() == myGeneration) {
+                entry.signRefusedByUser = refusal == SignRefusal.DECLINED || refusal == SignRefusal.TIMED_OUT
                 // Auto-retries go straight back to RECONNECTING so the UI never shows the failure
                 // between two attempts. A refusal the user caused isn't retried, so it is FAILED.
                 entry.status =
@@ -763,6 +777,8 @@ constructor(
             if (!claimAttempt(entry, SessionStatus.RECONNECTING)) return
             freshConnection(entry)
             attemptConnect(entry, autoRetry = true)
+            // attemptConnect swallows cancellation; a loop that was replaced must not touch the countdown or eat a tap.
+            currentCoroutineContext().ensureActive()
             if (entry.status == SessionStatus.CONNECTED) return
             if (entries[entry.id] !== entry) return
             if (entry.signRefusedByUser) return

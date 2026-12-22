@@ -39,6 +39,7 @@ fun AgentForwardingDialog(
     onForward: (List<CredentialEntity>) -> Unit,
     onWithoutForwarding: () -> Unit,
     modifier: Modifier = Modifier,
+    onDismiss: () -> Unit = onWithoutForwarding,
 ) {
     var ticked by rememberSaveable(keys.map { it.id }, stateSaver = TickedKeyIdsSaver) {
         mutableStateOf(keys.map { it.id }.toSet())
@@ -48,7 +49,7 @@ fun AgentForwardingDialog(
 
     AlertDialog(
         modifier = modifier,
-        onDismissRequest = onWithoutForwarding,
+        onDismissRequest = onDismiss,
         title = { Text("Forward keys to $hostName?") },
         text = {
             Column(

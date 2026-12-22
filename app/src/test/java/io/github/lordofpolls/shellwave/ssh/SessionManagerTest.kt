@@ -555,6 +555,81 @@ class SessionManagerTest {
         assertEquals("user@edited.invalid:2222", summaryOf(manager, id).label)
     }
 
+    private fun consentedKeys(vararg ids: Long): List<AgentKey> {
+        val pair = KeyPairGenerator.getInstance("Ed25519").generateKeyPair()
+        return ids.map { AgentKey(pair.private, pair.public, "key$it", credentialId = it) }
+    }
+
+    /** Opens a session that connected once with [keys] and then ended cleanly, ready for a manual retry. */
+    private fun endedSessionWith(keys: List<AgentKey>): Triple<SessionManager, Long, CopyOnWriteArrayList<FakeSshConnection>> {
+        val tempDir = createTempDir()
+        val manager = newManager(tempDir)
+        val connections = CopyOnWriteArrayList<FakeSshConnection>()
+        manager.connectionFactory = { _ ->
+            FakeSshConnection(CoroutineScope(SupervisorJob() + Dispatchers.Default), FakeContext(tempDir)).also {
+                connections += it
+                if (connections.size == 1) it.connectGate.complete(Unit)
+            }
+        }
+        val id = manager.openSession(spec(), keys)
+        manager.beginConnectIfNeeded(id, 80, 24, 8, 16)
+        waitUntil(message = "timed out waiting for CONNECTED") { summaryOf(manager, id).status == SessionStatus.CONNECTED }
+        handleDisconnected(manager, id, clean = true)
+        return Triple(manager, id, connections)
+    }
+
+    private fun awaitDial(connections: List<FakeSshConnection>, index: Int) =
+        waitUntil(message = "timed out waiting for connect() #$index") { connections.size > index && connections[index].connectStarted }
+
+    /** Consent was given for one destination; a retry that edited the host to another must not carry it over. */
+    @Test
+    fun reconnectNow_toADifferentHostNeverReusesTheOldKeys() {
+        val (manager, id, connections) = endedSessionWith(consentedKeys(1))
+        manager.reconnectNow(id, spec().copy(hostname = "other.invalid"), emptyList())
+        awaitDial(connections, 1)
+        assertEquals(0, connections[1].agentKeysSeen?.size)
+        assertEquals(0, manager.agentKeysOf(id).size)
+    }
+
+    @Test
+    fun reconnectNow_forwardsOnlyTheKeysItIsGiven() {
+        val (manager, id, connections) = endedSessionWith(consentedKeys(1, 2))
+        manager.reconnectNow(id, spec().copy(port = 2222), consentedKeys(7))
+        awaitDial(connections, 1)
+        assertEquals(listOf(7L), connections[1].agentKeysSeen?.map { it.credentialId })
+    }
+
+    @Test
+    fun reconnectNow_toADifferentHostDropsKeysAfterAFailedFirstConnectThere() {
+        val (manager, id, connections) = endedSessionWith(consentedKeys(1))
+        manager.reconnectNow(id, spec().copy(hostname = "other.invalid"), consentedKeys(7))
+        awaitDial(connections, 1)
+        connections[1].connectError = java.io.IOException("boom")
+        connections[1].connectGate.complete(Unit)
+        waitUntil(message = "timed out waiting for FAILED") { summaryOf(manager, id).status == SessionStatus.FAILED }
+        assertEquals(0, manager.agentKeysOf(id).size)
+    }
+
+    @Test
+    fun reconnectNow_toTheSameHostKeepsTheKeysItIsGiven() {
+        val keys = consentedKeys(1)
+        val (manager, id, connections) = endedSessionWith(keys)
+        manager.reconnectNow(id, spec(), manager.agentKeysOf(id))
+        awaitDial(connections, 1)
+        assertEquals(listOf(1L), connections[1].agentKeysSeen?.map { it.credentialId })
+    }
+
+    @Test
+    fun reconnectNow_thatLosesTheClaimChangesNeitherSpecNorKeys() {
+        val (manager, id, connections) = endedSessionWith(consentedKeys(1))
+        manager.reconnectNow(id) // wins: the fake never completes this connect, so the tab stays CONNECTING
+        awaitDial(connections, 1)
+        manager.reconnectNow(id, spec().copy(hostname = "late.invalid"), consentedKeys(9))
+        assertEquals("user@example.invalid:22", summaryOf(manager, id).label)
+        assertEquals(listOf(1L), manager.agentKeysOf(id).map { it.credentialId })
+        assertEquals(spec().hostname, manager.specOf(id)?.hostname)
+    }
+
     /** A report from an attempt that has been replaced must not land on the new one. */
     @Test
     fun progress_fromASupersededAttemptIsIgnored() {

@@ -136,6 +136,8 @@ import io.github.lordofpolls.shellwave.ssh.SessionManager
 import io.github.lordofpolls.shellwave.ssh.SessionStatus
 import io.github.lordofpolls.shellwave.ssh.SignatureGate
 import io.github.lordofpolls.shellwave.ssh.resolveAgentKeys
+import io.github.lordofpolls.shellwave.ssh.retainedAgentKeys
+import io.github.lordofpolls.shellwave.ssh.sameDestination
 import io.github.lordofpolls.shellwave.ssh.resolveConnectionSpec
 import io.github.lordofpolls.shellwave.terminal.DEFAULT_COLOR_SCHEME
 import io.github.lordofpolls.shellwave.ui.design.LocalReadableInset
@@ -205,7 +207,7 @@ private data class SavedHostOffer(
     val matches: List<HostEntity>,
 )
 
-private data class PendingAgentConsent(val host: HostEntity, val keys: List<CredentialEntity>)
+private data class PendingAgentConsent(val host: HostEntity, val keys: List<CredentialEntity>, val sessionId: Long? = null)
 
 /**
  * A quick-connect password the user asked to keep, held until its session authenticates or fails.
@@ -544,6 +546,19 @@ class MainActivity : FragmentActivity() {
                  *
                  * Skips the agent consent prompt: only [connectSaved] and the dialog's answers may call it.
                  */
+                // A key that cannot be unsealed costs the forwarding, never the connection.
+                suspend fun unsealApprovedKeys(approvedKeys: List<CredentialEntity>): List<AgentKey> =
+                    try {
+                        resolveAgentKeys(approvedKeys, credentialVault, this@MainActivity)
+                    } catch (e: Exception) {
+                        if (!e.isBiometricCancellation()) scriptRunController.reportError(
+                            "Couldn't unlock a key to forward, so this connection has no agent forwarding: " +
+                                    (e.message ?: "unknown error"),
+                            title = "Agent forwarding is off",
+                        )
+                        emptyList()
+                    }
+
                 fun connectSavedResolved(
                     host: HostEntity,
                     approvedKeys: List<CredentialEntity> = emptyList(),
@@ -557,17 +572,7 @@ class MainActivity : FragmentActivity() {
                                 credentialVault,
                                 this@MainActivity
                             )
-                            // A key that cannot be unsealed costs the forwarding, never the connection.
-                            val agentKeys = try {
-                                resolveAgentKeys(approvedKeys, credentialVault, this@MainActivity)
-                            } catch (e: Exception) {
-                                if (!e.isBiometricCancellation()) scriptRunController.reportError(
-                                    "Couldn't unlock a key to forward, so this connection has no agent forwarding: " +
-                                            (e.message ?: "unknown error"),
-                                    title = "Agent forwarding is off",
-                                )
-                                emptyList()
-                            }
+                            val agentKeys = unsealApprovedKeys(approvedKeys)
                             val id = openSession(spec, agentKeys)
                             notice?.let { sessionAlerts.notice(id, spec.hostname, it) }
                         } catch (e: Exception) {
@@ -596,10 +601,31 @@ class MainActivity : FragmentActivity() {
                     scope.launch {
                         try {
                             val host = hostDao.getById(hostId)
-                            sessionManager.reconnectNow(
-                                id,
-                                host?.let { resolveConnectionSpec(it, hostDao, credentialVault, this@MainActivity) },
-                            )
+                            if (host == null) {
+                                sessionManager.reconnectNow(id)
+                                return@launch
+                            }
+                            val spec = resolveConnectionSpec(host, hostDao, credentialVault, this@MainActivity)
+                            val current = sessionManager.specOf(id) ?: return@launch
+                            if (sameDestination(current, spec)) {
+                                // Consent was for this destination: keep what it covered that the host
+                                // still offers, add nothing.
+                                val consented = sessionManager.agentKeysOf(id)
+                                val allowed = offeredAgentKeys(
+                                    host,
+                                    consented.mapNotNull { it.credentialId },
+                                    credentialDao::getById,
+                                ).map { it.id }.toSet()
+                                sessionManager.reconnectNow(id, spec, retainedAgentKeys(consented, allowed))
+                            } else {
+                                val offered = offeredAgentKeys(host, decodeAgentKeyIds(host.agentKeyIdsJson), credentialDao::getById)
+                                if (offered.isEmpty()) {
+                                    sessionManager.reconnectNow(id, spec)
+                                } else {
+                                    agentConsentRequest = AgentConsentRequest(host.id, offered.map { it.id }, id)
+                                    pendingAgentConsent = PendingAgentConsent(host, offered, id)
+                                }
+                            }
                         } catch (e: Exception) {
                             if (!e.isBiometricCancellation()) scriptRunController.reportError(
                                 unlockFailureMessage(e),
@@ -630,6 +656,21 @@ class MainActivity : FragmentActivity() {
                     }
                 }
 
+                // The destination changed since this tab was consented, so the dialog's answer is what it forwards.
+                fun reconnectWithConsent(id: Long, host: HostEntity, approvedKeys: List<CredentialEntity>) {
+                    scope.launch {
+                        try {
+                            val spec = resolveConnectionSpec(host, hostDao, credentialVault, this@MainActivity)
+                            sessionManager.reconnectNow(id, spec, unsealApprovedKeys(approvedKeys))
+                        } catch (e: Exception) {
+                            if (!e.isBiometricCancellation()) scriptRunController.reportError(
+                                unlockFailureMessage(e),
+                                title = "Couldn't unlock credential",
+                            )
+                        }
+                    }
+                }
+
                 fun clearAgentConsent() {
                     agentConsentRequest = null
                     pendingAgentConsent = null
@@ -645,7 +686,7 @@ class MainActivity : FragmentActivity() {
                     if (host == null || offered.isEmpty()) {
                         agentConsentRequest = null
                     } else {
-                        pendingAgentConsent = PendingAgentConsent(host, offered)
+                        pendingAgentConsent = PendingAgentConsent(host, offered, request.sessionId)
                     }
                 }
 
@@ -1299,11 +1340,22 @@ class MainActivity : FragmentActivity() {
                                 keys = consent.keys,
                                 onForward = { approved ->
                                     clearAgentConsent()
-                                    connectSavedResolved(consent.host, approved)
+                                    consent.sessionId?.let { reconnectWithConsent(it, consent.host, approved) }
+                                        ?: connectSavedResolved(consent.host, approved)
                                 },
                                 onWithoutForwarding = {
                                     clearAgentConsent()
-                                    connectSavedResolved(consent.host)
+                                    consent.sessionId?.let { reconnectWithConsent(it, consent.host, emptyList()) }
+                                        ?: connectSavedResolved(consent.host)
+                                },
+                                // Backing out of a retry leaves the tab as it was; backing out of a new connection never opened one.
+                                onDismiss = if (consent.sessionId != null) {
+                                    { clearAgentConsent() }
+                                } else {
+                                    {
+                                        clearAgentConsent()
+                                        connectSavedResolved(consent.host)
+                                    }
                                 },
                             )
                         }

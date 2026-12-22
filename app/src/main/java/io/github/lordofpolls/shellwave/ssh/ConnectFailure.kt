@@ -3,6 +3,7 @@ package io.github.lordofpolls.shellwave.ssh
 import net.schmizz.sshj.connection.channel.OpenFailException
 import net.schmizz.sshj.userauth.UserAuthException
 import java.net.ConnectException
+import java.net.NoRouteToHostException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
 
@@ -50,7 +51,7 @@ private fun describeOtherFailure(e: Throwable, authMethod: AuthMethod): String =
         else -> e.message ?: "Connection failed"
     }
 
-enum class FailureKind { REFUSED, TIMED_OUT, UNKNOWN_HOST, AUTH, SIGN_REFUSED, OTHER }
+enum class FailureKind { REFUSED, NO_ROUTE, TIMED_OUT, UNKNOWN_HOST, AUTH, SIGN_REFUSED, SESSION_REFUSED, OTHER }
 
 /**
  * What the status panel shows beyond [describeConnectFailure]'s sentence. [body] is shorter than that
@@ -65,12 +66,25 @@ data class ConnectFailureInfo(
     val hostId: Long? = null,
 )
 
-/** Mirrors [describeConnectFailure]'s own checks, on the exception, so the display wording can change freely. */
-internal fun classifyConnectFailure(e: Throwable): FailureKind =
+// Android reports EHOSTUNREACH and ENETUNREACH as a plain ConnectException, with the errno only in
+// the message (android.system.ErrnoException cannot be referenced from JVM tests).
+private fun Throwable.isNoRoute(): Boolean =
+    generateSequence(this) { it.cause }.any {
+        it is NoRouteToHostException ||
+            (it.message?.let { m -> "EHOSTUNREACH" in m || "ENETUNREACH" in m } == true)
+    }
+
+/**
+ * Mirrors [describeConnectFailure]'s own checks, on the exception, so the display wording can change freely.
+ * [tunnelled] is whether a failed channel open was a jump host forwarding onward; otherwise it was the shell's session channel.
+ */
+internal fun classifyConnectFailure(e: Throwable, tunnelled: Boolean = false): FailureKind =
     when {
         e.signRefusal() != null -> FailureKind.SIGN_REFUSED
         e is UserAuthException -> FailureKind.AUTH
-        e is ConnectException || e is OpenFailException -> FailureKind.REFUSED
+        e is OpenFailException -> if (tunnelled) FailureKind.REFUSED else FailureKind.SESSION_REFUSED
+        (e is ConnectException || e is NoRouteToHostException) && e.isNoRoute() -> FailureKind.NO_ROUTE
+        e is ConnectException -> FailureKind.REFUSED
         e is UnknownHostException -> FailureKind.UNKNOWN_HOST
         e is SocketTimeoutException -> FailureKind.TIMED_OUT
         else -> FailureKind.OTHER
@@ -86,15 +100,18 @@ internal fun failureHeading(
     val subject = (if (jumpHost) "jump host " else "") + if (kind == FailureKind.UNKNOWN_HOST) host else "$host:$port"
     val where = subject + (via?.let { " via $it" } ?: "")
     return when (kind) {
-        FailureKind.REFUSED, FailureKind.TIMED_OUT -> "Couldn't reach $where"
+        FailureKind.REFUSED, FailureKind.NO_ROUTE, FailureKind.TIMED_OUT -> "Couldn't reach $where"
         FailureKind.UNKNOWN_HOST -> "Couldn't find $where"
         FailureKind.AUTH, FailureKind.SIGN_REFUSED -> "Couldn't sign in to $where"
+        FailureKind.SESSION_REFUSED -> "Couldn't open a shell on $where"
         FailureKind.OTHER -> "Couldn't connect to $where"
     }
 }
 
 /** Which jump host an attempt died on, taken from the last progress it reported; null [hop] is the target. */
-internal class FailedHop(val hop: ProxyHop?, val via: String?)
+internal class FailedHop(val hop: ProxyHop?, val via: String?) {
+    val tunnelled get() = via != null
+}
 
 /**
  * The exception stays untouched, so [signRefusal] and the type checks above still see it; the hop comes
@@ -111,9 +128,11 @@ internal fun failedHop(spec: ConnectionSpec, progress: ConnectProgressInfo?): Fa
 internal fun describeConnectFailure(e: Throwable, spec: ConnectionSpec, progress: ConnectProgressInfo?): String =
     describeConnectFailure(e, failedHop(spec, progress).hop?.authMethod ?: spec.authMethod)
 
-private fun failureBody(kind: FailureKind, e: Throwable, authMethod: AuthMethod): String =
+private fun failureBody(kind: FailureKind, e: Throwable, authMethod: AuthMethod, tunnelled: Boolean): String =
     when {
-        e is OpenFailException -> "The jump host couldn't open a connection onward to it."
+        kind == FailureKind.SESSION_REFUSED -> "Signed in, but the server refused a session."
+        e is OpenFailException && tunnelled -> "The jump host couldn't open a connection onward to it."
+        kind == FailureKind.NO_ROUTE -> "No route to it. It may be off or on another network."
         kind == FailureKind.REFUSED -> "Nothing is listening on that port."
         kind == FailureKind.TIMED_OUT -> "No reply. It may be off, or a firewall is dropping the connection."
         kind == FailureKind.UNKNOWN_HOST -> "The name didn't resolve."
@@ -121,14 +140,14 @@ private fun failureBody(kind: FailureKind, e: Throwable, authMethod: AuthMethod)
     }
 
 internal fun connectFailureInfo(e: Throwable, spec: ConnectionSpec, progress: ConnectProgressInfo?): ConnectFailureInfo {
-    val kind = classifyConnectFailure(e)
     val failed = failedHop(spec, progress)
+    val kind = classifyConnectFailure(e, failed.tunnelled)
     val host = failed.hop?.hostname ?: spec.hostname
     val port = failed.hop?.port ?: spec.port
     return ConnectFailureInfo(
         kind,
         failureHeading(kind, host, port, jumpHost = failed.hop != null, via = failed.via),
-        failureBody(kind, e, failed.hop?.authMethod ?: spec.authMethod),
+        failureBody(kind, e, failed.hop?.authMethod ?: spec.authMethod, failed.tunnelled),
         listOfNotNull(e.javaClass.name, e.message).joinToString(": "),
         failed.hop?.hostId,
     )

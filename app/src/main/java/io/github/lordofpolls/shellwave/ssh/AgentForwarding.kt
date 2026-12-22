@@ -51,6 +51,7 @@ internal class AgentKey(
     val publicKey: PublicKey,
     val label: String,
     val signApproval: SignApproval? = null,
+    val credentialId: Long? = null,
 ) {
     val blob: ByteArray = Buffer.PlainBuffer().putPublicKey(publicKey).compactData
     val keyType: KeyType = KeyType.fromKey(publicKey)
