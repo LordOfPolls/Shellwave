@@ -11,6 +11,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.unit.dp
 import androidx.fragment.app.FragmentActivity
@@ -35,13 +36,13 @@ import kotlinx.coroutines.withContext
  * Only shown for an already-saved host: enrolment needs an already-authenticated session to install
  * into, which a not-yet-saved host doesn't have.
  *
- * Two separate button presses and not one combined action. Generating a key and pushing it is
- * idempotent and safe to redo; switching the saved host over to authenticate with it is a real
+ * Two separate button presses and not one combined action. Pushing a key only
+ * ever adds to the server; switching the saved host over to authenticate with it is a real
  * change to how the host is reached next time. Someone who only wanted the key on the server should
  * not be forced to repoint the saved host too.
  *
- * A hardware key is saved to the Keys tab as soon as the push succeeds, not on the second press: it
- * already exists in Keystore and on the server, so holding it unsaved would only leak the alias.
+ * A key is saved to the Keys tab as soon as the push succeeds, not on the second press: its public
+ * half is already on the server, so losing the private one to a rotation would strand it there.
  */
 @Composable
 fun KeyEnrolmentSection(
@@ -53,12 +54,11 @@ fun KeyEnrolmentSection(
 ) {
     val scope = rememberCoroutineScope()
     var busy by remember { mutableStateOf(false) }
-    var hardware by remember { mutableStateOf(true) }
-    var pushedKey by remember { mutableStateOf<GeneratedKey?>(null) }
-    var storedHardwareKeyId by remember { mutableStateOf<Long?>(null) }
-    var result by remember { mutableStateOf<String?>(null) }
-    var failed by remember { mutableStateOf(false) }
-    var switched by remember { mutableStateOf(false) }
+    var hardware by rememberSaveable { mutableStateOf(true) }
+    var storedKeyId by rememberSaveable { mutableStateOf<Long?>(null) }
+    var result by rememberSaveable { mutableStateOf<String?>(null) }
+    var failed by rememberSaveable { mutableStateOf(false) }
+    var switched by rememberSaveable { mutableStateOf(false) }
 
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text(
@@ -80,8 +80,7 @@ fun KeyEnrolmentSection(
                     busy = true
                     result = null
                     switched = false
-                    pushedKey = null
-                    storedHardwareKeyId = null
+                    storedKeyId = null
                     scope.launch {
                         val label = hostKeyLabel(host.label)
                         var hardwareAlias: String? = null
@@ -123,18 +122,26 @@ fun KeyEnrolmentSection(
                             failed = !outcome.success
                             if (outcome.success) {
                                 val alias = hardwareAlias
-                                if (alias != null) {
-                                    handedToVault = true
-                                    storedHardwareKeyId = withContext(NonCancellable) {
-                                        credentialVault.storeHardwareKey(alias, publicKeyLine, label)
+                                withContext(NonCancellable) {
+                                    if (alias != null) {
+                                        handedToVault = true
+                                        storedKeyId = credentialVault.storeHardwareKey(alias, publicKeyLine, label)
+                                    } else if (softwareKey != null) {
+                                        storedKeyId = credentialVault.storePrivateKey(
+                                            softwareKey.privateKeyPem,
+                                            null,
+                                            publicKeyLine,
+                                            label,
+                                            requireBiometric = false,
+                                            activity,
+                                        )
                                     }
-                                    result = "${outcome.message} Saved to the Keys tab."
-                                } else {
-                                    pushedKey = softwareKey
                                 }
+                                result = "${outcome.message} Saved to the Keys tab."
                             }
                         } catch (e: Exception) {
-                            result = e.message ?: "Key enrolment failed"
+                            // Keeps "Key installed" in view when only saving it failed.
+                            result = listOfNotNull(result, e.message ?: "Key enrolment failed").joinToString(" ")
                             failed = true
                         } finally {
                             hardwareAlias?.let { if (!handedToVault) runCatching { deleteHardwareKey(it) } }
@@ -144,25 +151,15 @@ fun KeyEnrolmentSection(
                 },
             ) { Text("Push new key to host") }
 
-            if ((pushedKey != null || storedHardwareKeyId != null) && !switched) {
+            val keyId = storedKeyId
+            if (keyId != null && !switched) {
                 Button(
                     enabled = !busy,
                     onClick = {
-                        val key = pushedKey
-                        val hardwareKeyId = storedHardwareKeyId
-                        if (key == null && hardwareKeyId == null) return@Button
                         busy = true
                         scope.launch {
                             try {
-                                val credentialId = hardwareKeyId ?: credentialVault.storePrivateKey(
-                                    key!!.privateKeyPem,
-                                    null,
-                                    key.publicKeyLine,
-                                    hostKeyLabel(host.label),
-                                    requireBiometric = false,
-                                    activity
-                                )
-                                hostDao.update(host.copy(credentialId = credentialId))
+                                hostDao.update(host.copy(credentialId = keyId))
                                 switched = true
                                 result = "Key installed and this host now signs in with it."
                                 failed = false
