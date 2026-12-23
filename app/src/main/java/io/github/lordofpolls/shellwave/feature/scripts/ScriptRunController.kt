@@ -19,10 +19,11 @@ import io.github.lordofpolls.shellwave.ssh.ConnectionSpec
 import io.github.lordofpolls.shellwave.ssh.ScriptRunner
 import io.github.lordofpolls.shellwave.ssh.SessionManager
 import io.github.lordofpolls.shellwave.ssh.SessionStatus
+import io.github.lordofpolls.shellwave.ssh.SessionSummary
 import io.github.lordofpolls.shellwave.ssh.SshConnection
 import io.github.lordofpolls.shellwave.ssh.resolveConnectionSpec
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
@@ -274,12 +275,10 @@ internal constructor(
         val sessionId = sessionManager.openSession(spec)
         onSessionOpened(sessionId)
         val command = substituteParams(script.snippet, values)
-        val summary =
-            sessionManager.summaries
-                .map { list -> list.firstOrNull { it.id == sessionId } }
-                .filterNotNull()
-                .first { it.status != SessionStatus.CONNECTING }
-        if (summary.status == SessionStatus.CONNECTED) {
+        val summary = awaitConnectOutcome(sessionManager.summaries, sessionId)
+        if (summary == null) {
+            reportError("The session closed before the script could run")
+        } else if (summary.status == SessionStatus.CONNECTED) {
             summary.connection.write("$command\n")
             if (script.disconnectAfter) summary.connection.write("exit\n")
         } else {
@@ -301,6 +300,11 @@ internal constructor(
     }
 }
 
+/** `null` if the session is closed while still connecting. It must already be published when called. */
+internal suspend fun awaitConnectOutcome(summaries: Flow<List<SessionSummary>>, sessionId: Long): SessionSummary? =
+    summaries
+        .map { list -> list.firstOrNull { it.id == sessionId } }
+        .first { it?.status != SessionStatus.CONNECTING }
 
 @Composable
 fun rememberScriptRunController(
