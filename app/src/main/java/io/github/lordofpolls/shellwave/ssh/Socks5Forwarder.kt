@@ -67,7 +67,7 @@ internal class Socks5Forwarder(
     private val scope: CoroutineScope,
     // Overridden in tests: the real path needs a live SSH session.
     private val openChannel: (String, Int) -> DirectConnection = { host, port ->
-        ssh.newDirectConnection(host, port).also { it.open() }
+        ssh.newDirectConnection(host, port)
     },
 ) {
     private val activeSockets = ConcurrentHashMap.newKeySet<Socket>()
