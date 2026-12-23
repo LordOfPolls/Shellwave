@@ -34,14 +34,21 @@ val DEFAULT_TERMINAL_TEXT_SIZE_SP = 14.sp
  * scopes Compose's invalidation to this draw. The session screen coalesces those to ~16 ms.
  *
  * [topRow] is the external buffer row at the viewport's top (`<= 0`; 0 is the live screen bottom).
- * [onMeasured] fires with the new (cols, rows, cellWidthPx, cellHeightPx) whenever the pixel size
- * or font metrics change, undebounced.
+ * [onMeasured] fires with the new (cols, rows, cellWidthPx, cellHeightPx, cellWidth) whenever the
+ * pixel size or font metrics change, undebounced. Lay out and hit-test with `cellWidth`, the
+ * fractional advance the renderer draws at; `cellWidthPx` is only for the emulator's integer API.
  */
 @Composable
 fun TerminalCanvas(
     emulator: TerminalEmulator?,
     frame: IntState,
-    onMeasured: (cols: Int, rows: Int, cellWidthPx: Int, cellHeightPx: Int) -> Unit,
+    onMeasured: (
+        cols: Int,
+        rows: Int,
+        cellWidthPx: Int,
+        cellHeightPx: Int,
+        cellWidth: Float,
+    ) -> Unit,
     modifier: Modifier = Modifier,
     fontSizeSp: TextUnit = DEFAULT_TERMINAL_TEXT_SIZE_SP,
     typeface: Typeface = Typeface.MONOSPACE,
@@ -62,11 +69,12 @@ fun TerminalCanvas(
     var boxSize by remember { mutableStateOf(IntSize.Zero) }
     LaunchedEffect(renderer, boxSize) {
         if (boxSize.width == 0 || boxSize.height == 0) return@LaunchedEffect
-        val cellWidthPx = renderer.fontWidth.toInt().coerceAtLeast(1)
+        val cellWidth = renderer.fontWidth.coerceAtLeast(1f)
+        val cellWidthPx = cellWidth.toInt()
         val cellHeightPx = renderer.fontLineSpacing.coerceAtLeast(1)
-        val cols = max(1, boxSize.width / cellWidthPx)
+        val cols = terminalColumns(boxSize.width, cellWidth)
         val rows = max(1, boxSize.height / cellHeightPx)
-        onMeasured(cols, rows, cellWidthPx, cellHeightPx)
+        onMeasured(cols, rows, cellWidthPx, cellHeightPx, cellWidth)
     }
 
     Canvas(
@@ -82,6 +90,8 @@ fun TerminalCanvas(
         drawTerminal(emulator, renderer, frame, topRow, selection, selectionColor)
     }
 }
+
+fun terminalColumns(widthPx: Int, cellWidth: Float): Int = max(1, (widthPx / cellWidth).toInt())
 
 private fun DrawScope.drawTerminal(
     emulator: TerminalEmulator?,
