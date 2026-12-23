@@ -41,7 +41,7 @@ internal class SessionLoggingController {
             error = "Couldn't open that file for logging."
             return
         }
-        connection.startLogging(out) { error = "Writing the session log failed - logging stopped." }
+        connection.startLogging(out) { error = "Could not finish writing the session log - it is incomplete." }
     }
 
     fun clearError() {

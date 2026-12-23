@@ -167,19 +167,38 @@ open class SshConnection(
     @Volatile
     private var logSink: SessionLogSink? = null
 
+    // Never call into a sink while holding this: its failure callback takes this lock while holding
+    // the sink's monitor, so the reverse order deadlocks.
+    private val logLock = Any()
+
     private val _isLogging = MutableStateFlow(false)
     val isLogging: StateFlow<Boolean> = _isLogging
 
-    /** [onFailure] fires at most once, the moment a write to [out] fails; logging is off by then. */
+    /**
+     * [onFailure] fires at most once, when writing, flushing or closing [out] fails, including after
+     * this log was stopped or replaced: its end is lost either way.
+     */
     fun startLogging(out: OutputStream, onFailure: () -> Unit) {
         closeLogging()
-        logSink = SessionLogSink(out) {
-            logSink = null
-            _isLogging.value = false
+        lateinit var sink: SessionLogSink
+        sink = SessionLogSink(out) {
+            detachLogSink(sink)
             onFailure()
         }
-        _isLogging.value = true
+        synchronized(logLock) {
+            logSink = sink
+            _isLogging.value = true
+        }
     }
+
+    private fun detachLogSink(expected: SessionLogSink? = null): SessionLogSink? =
+        synchronized(logLock) {
+            val sink = logSink
+            if (sink == null || (expected != null && sink !== expected)) return null
+            logSink = null
+            _isLogging.value = false
+            sink
+        }
 
     fun stopLogging() = closeLogging()
 
@@ -191,9 +210,7 @@ open class SshConnection(
      * session it belongs to either way.
      */
     private fun closeLogging() {
-        val sink = logSink ?: return
-        logSink = null
-        _isLogging.value = false
+        val sink = detachLogSink() ?: return
         scope.launch(Dispatchers.IO) { sink.close() }
     }
 
