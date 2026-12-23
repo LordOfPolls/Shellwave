@@ -1,12 +1,15 @@
 package io.github.lordofpolls.shellwave
 
 import android.app.Application
+import android.util.Log
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.ProcessLifecycleOwner
 import androidx.lifecycle.lifecycleScope
 import dagger.hilt.android.HiltAndroidApp
+import io.github.lordofpolls.shellwave.core.db.dao.ColorSchemeDao
 import io.github.lordofpolls.shellwave.core.db.dao.CredentialDao
+import io.github.lordofpolls.shellwave.core.db.dao.TerminalProfileDao
 import io.github.lordofpolls.shellwave.core.net.HostReachabilityProbe
 import io.github.lordofpolls.shellwave.ssh.sweepOrphanedHardwareKeys
 import kotlinx.coroutines.Dispatchers
@@ -15,6 +18,8 @@ import kotlinx.coroutines.launch
 import org.bouncycastle.jce.provider.BouncyCastleProvider
 import java.security.Security
 import javax.inject.Inject
+
+private const val TAG = "ShellwaveApplication"
 
 /**
  * Android ships a stripped-down "BC" security provider. sshj needs the full BouncyCastle
@@ -34,6 +39,12 @@ class ShellwaveApplication : Application() {
 
     @Inject
     lateinit var credentialDao: CredentialDao
+
+    @Inject
+    lateinit var terminalProfileDao: TerminalProfileDao
+
+    @Inject
+    lateinit var colorSchemeDao: ColorSchemeDao
 
     override fun onCreate() {
         val startedAt = System.currentTimeMillis()
@@ -60,6 +71,10 @@ class ShellwaveApplication : Application() {
                     .toSet()
                 sweepOrphanedHardwareKeys(referenced, startedAt)
             }
+            runCatching { terminalProfileDao.detachDefaultFromHosts() }
+                .onFailure { Log.w(TAG, "failed to detach hosts from the default profile", it) }
+            runCatching { colorSchemeDao.detachDefaultFromHosts() }
+                .onFailure { Log.w(TAG, "failed to detach hosts from the default colour scheme", it) }
         }
     }
 }

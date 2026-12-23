@@ -61,6 +61,8 @@ private class FakeTerminalProfileDao(private val profiles: Map<Long, TerminalPro
     }
     override suspend fun update(profile: TerminalProfileEntity) = TODO()
     override suspend fun delete(profile: TerminalProfileEntity) = TODO()
+    override suspend fun hostIdsUsing(profileId: Long): List<Long> = TODO()
+    override suspend fun setHostProfile(hostId: Long, profileId: Long) = TODO()
 }
 
 private class FakeColorSchemeDao(private val schemes: Map<Long, ColorSchemeEntity>) : ColorSchemeDao {
@@ -77,6 +79,8 @@ private class FakeColorSchemeDao(private val schemes: Map<Long, ColorSchemeEntit
     }
     override suspend fun update(scheme: ColorSchemeEntity) = TODO()
     override suspend fun delete(scheme: ColorSchemeEntity) = TODO()
+    override suspend fun hostIdsUsing(schemeId: Long): List<Long> = TODO()
+    override suspend fun setHostScheme(hostId: Long, schemeId: Long) = TODO()
 }
 
 private class FakePortForwardDao(private val forwards: Map<Long, List<PortForwardEntity>>) : PortForwardDao {

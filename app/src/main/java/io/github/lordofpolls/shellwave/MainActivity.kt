@@ -713,8 +713,8 @@ class MainActivity : FragmentActivity() {
                 val groupsForScriptPicker by groupDao.observeAll()
                     .collectAsState(initial = emptyList())
 
-                // Null until Settings' first edit inserts a row, in which case SessionsScreen falls
-                // back to DEFAULT_TERMINAL_PROFILE.
+                // Null until something inserts the default row; SessionsScreen uses
+                // DEFAULT_TERMINAL_PROFILE meanwhile.
                 val terminalProfile by terminalProfileDao.observeDefault()
                     .collectAsState(initial = null)
 

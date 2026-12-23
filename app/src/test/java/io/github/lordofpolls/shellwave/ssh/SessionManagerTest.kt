@@ -116,6 +116,8 @@ private class FakeTerminalProfileDao : TerminalProfileDao {
     override suspend fun insert(profile: TerminalProfileEntity): Long = TODO("not used")
     override suspend fun update(profile: TerminalProfileEntity) = TODO("not used")
     override suspend fun delete(profile: TerminalProfileEntity) = TODO("not used")
+    override suspend fun hostIdsUsing(profileId: Long): List<Long> = TODO("not used")
+    override suspend fun setHostProfile(hostId: Long, profileId: Long) = TODO("not used")
 }
 
 private class FakeColorSchemeDao : ColorSchemeDao {
@@ -126,6 +128,8 @@ private class FakeColorSchemeDao : ColorSchemeDao {
     override suspend fun insert(scheme: ColorSchemeEntity): Long = TODO("not used")
     override suspend fun update(scheme: ColorSchemeEntity) = TODO("not used")
     override suspend fun delete(scheme: ColorSchemeEntity) = TODO("not used")
+    override suspend fun hostIdsUsing(schemeId: Long): List<Long> = TODO("not used")
+    override suspend fun setHostScheme(hostId: Long, schemeId: Long) = TODO("not used")
 }
 
 private class FakePortForwardDao : PortForwardDao {

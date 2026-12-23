@@ -289,11 +289,22 @@ constructor(
 
     private suspend fun restore(parsed: ParsedConfig): ConfigImportSummary {
         val notes = mutableListOf<String>()
-        val inserted = db.withTransaction { insertRows(parsed, notes) }
+        val inserted =
+            db.withTransaction {
+                // Before as well as after: insertRows overwrites the default row, and with it the
+                // override of any host still sharing it.
+                detachDefaults()
+                insertRows(parsed, notes).also { detachDefaults() }
+            }
         applySettings(parsed.settings, inserted.scriptIds, notes)
         // The pinned ids just changed underneath it.
         ScriptWidget().updateAll(context)
         return inserted.summary.copy(notes = notes)
+    }
+
+    private suspend fun detachDefaults() {
+        db.terminalProfileDao().detachDefaultFromHosts()
+        db.colorSchemeDao().detachDefaultFromHosts()
     }
 
     private suspend fun insertRows(parsed: ParsedConfig, notes: MutableList<String>): InsertedRows {

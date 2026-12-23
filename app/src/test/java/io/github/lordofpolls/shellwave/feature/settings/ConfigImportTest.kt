@@ -281,6 +281,10 @@ class ConfigImportTest {
         }
 
         override suspend fun delete(profile: TerminalProfileEntity) = TODO()
+
+        override suspend fun hostIdsUsing(profileId: Long): List<Long> = TODO()
+
+        override suspend fun setHostProfile(hostId: Long, profileId: Long) = TODO()
     }
 
     @Test
