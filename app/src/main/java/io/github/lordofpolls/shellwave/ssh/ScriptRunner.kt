@@ -6,8 +6,12 @@ import io.github.lordofpolls.shellwave.core.prefs.SupportPreferences
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
 import net.schmizz.sshj.SSHClient
 import net.schmizz.sshj.transport.verification.HostKeyVerifier
@@ -15,10 +19,12 @@ import net.schmizz.sshj.transport.verification.OpenSSHKnownHosts
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.InputStream
+import java.io.InterruptedIOException
 import java.security.PublicKey
 import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlin.concurrent.thread
 
 /** A script emitting 100 MB must not put 100 MB into SQLite. */
 internal const val CAPTURE_STREAM_CAP_BYTES = 256 * 1024
@@ -258,6 +264,8 @@ internal class BackgroundKnownHostsVerifier(file: File) : OpenSSHKnownHosts(file
  * the stderr window while this reads stdout deadlocks otherwise), the exit status is only readable
  * after `join`, and the channel must be closed on every path.
  *
+ * Cancellable: cancelling unblocks the reads and leaves the channel to close in the background.
+ *
  * No timeout of its own - the caller owns that, because the two have different ones to apply. Knows
  * nothing about connecting, authenticating or host keys: everything above that line differs between
  * the callers, and this is exactly the part that does not.
@@ -269,8 +277,8 @@ internal suspend fun execAndCollect(ssh: SSHClient, command: String): CaptureRes
         val session = ssh.startSession()
         try {
             val cmd = session.exec(command)
-            val stdoutDeferred = async { readCapped(cmd.inputStream, CAPTURE_STREAM_CAP_BYTES) }
-            val stderrDeferred = async { readCapped(cmd.errorStream, CAPTURE_STREAM_CAP_BYTES) }
+            val stdoutDeferred = async { readCancellably(cmd.inputStream) }
+            val stderrDeferred = async { readCancellably(cmd.errorStream) }
             val (stdout, stdoutTruncated) = stdoutDeferred.await()
             val (stderr, stderrTruncated) = stderrDeferred.await()
             runCatching { cmd.join(10, TimeUnit.SECONDS) }
@@ -283,8 +291,23 @@ internal suspend fun execAndCollect(ssh: SSHClient, command: String): CaptureRes
                 error = null
             )
         } finally {
-            runCatching { session.close() }
+            val close = { runCatching { session.close() }.let {} }
+            // close() waits for the server's CLOSE, which a command still running holds back.
+            if (isActive) close() else thread(isDaemon = true, block = close)
         }
+    }
+
+/**
+ * Interrupts the read and does not close the stream to cancel it: sshj kills the whole transport
+ * when data arrives on a closed one, and this may be a live session's connection.
+ */
+private suspend fun readCancellably(stream: InputStream): Pair<String, Boolean> =
+    try {
+        runInterruptible { readCapped(stream, CAPTURE_STREAM_CAP_BYTES) }
+    } catch (e: InterruptedIOException) {
+        // sshj's own form of InterruptedException, which runInterruptible doesn't recognise.
+        currentCoroutineContext().ensureActive()
+        throw e
     }
 
 /**
