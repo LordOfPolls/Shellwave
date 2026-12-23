@@ -236,7 +236,7 @@ internal class BackgroundKnownHostsVerifier(file: File) : OpenSSHKnownHosts(file
 
     override fun hostKeyUnverifiableAction(hostname: String, key: PublicKey): Boolean {
         refusalReason =
-            "No trusted host key for $hostname yet - open Shellwave and connect once to trust it, then re-run this."
+            "The host key $hostname offered isn't trusted yet - open Shellwave and connect once to check it, then re-run this."
         return false
     }
 

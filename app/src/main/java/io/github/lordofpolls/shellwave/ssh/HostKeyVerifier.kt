@@ -119,8 +119,8 @@ private val knownHostsLock = Any()
 private const val TAG = "TofuKnownHostsVerifier"
 
 /**
- * Unknown host raises a TOFU dialog; a matching host with a different key raises the hard-block
- * dialog through the same gate. Acceptance either way appends the entry, so the next connection
+ * Unknown host raises a TOFU dialog; a known host with a different key, of any type, raises the
+ * hard-block dialog through the same gate. Acceptance either way appends the entry, so the next connection
  * needs no prompt.
  *
  * The sole host key verifier in the app. There is no `PromiscuousVerifier` anywhere.
@@ -140,11 +140,15 @@ open class TofuKnownHostsVerifier(
             hostname,
             KeyType.fromKey(key).toString(),
             sha256Fingerprint(key),
-            isMismatch = false
+            isMismatch = isKnownHost(hostname)
         )
         if (accepted) persist(hostname, key, revokeSuperseded = false)
         return accepted
     }
+
+    /** A known host offering a key type it has no entry for is how an impostor avoids a mismatch. */
+    private fun isKnownHost(hostname: String): Boolean =
+        entries().any { it.appliesTo(hostname) && !it.line.startsWith("@cert-authority ") }
 
     override fun hostKeyChangedAction(hostname: String, key: PublicKey): Boolean {
         val accepted = gate.requestDecision(

@@ -10,6 +10,10 @@ import org.junit.Test
 import java.io.File
 import java.security.KeyPairGenerator
 import java.security.PublicKey
+import java.security.spec.ECGenParameterSpec
+import java.util.Base64
+import javax.crypto.Mac
+import javax.crypto.spec.SecretKeySpec
 
 /**
  * Accepting a changed host key must drop the superseded entry, not just append the new one: sshj's
@@ -257,5 +261,57 @@ class HostKeyRevokeTest {
             "the new key must never be written",
             lines.contains(HostEntry(null, "hosta", KeyType.ED25519, newKey).line),
         )
+    }
+
+    private fun ecdsaKey(): PublicKey =
+        KeyPairGenerator.getInstance("EC").apply { initialize(ECGenParameterSpec("secp256r1")) }.generateKeyPair().public
+
+    /** The dialog verify() raises for [key], which is then rejected. */
+    private fun promptFor(file: File, port: Int, key: PublicKey): HostVerificationRequest {
+        val gate = HostVerificationGate()
+        val thread = Thread { TestVerifier(file, gate).verify("hosta", port, key) }
+        thread.isDaemon = true
+        thread.start()
+        waitForPending(gate)
+        val request = gate.pending.value.values.first()
+        request.decide(false)
+        thread.join(5_000)
+        return request
+    }
+
+    @Test
+    fun `a new key type for a known host is a mismatch`() {
+        val known = ed25519Key()
+        for ((port, name) in listOf(22 to "hosta", 2222 to "[hosta]:2222")) {
+            val hashedSalt = ByteArray(20) { it.toByte() }
+            val mac = Mac.getInstance("HmacSHA1").apply { init(SecretKeySpec(hashedSalt, "HmacSHA1")) }
+            val b64 = Base64.getEncoder()
+            val hashed = "|1|" + b64.encodeToString(hashedSalt) + "|" + b64.encodeToString(mac.doFinal(name.toByteArray()))
+            for (entryHost in listOf(name, hashed)) {
+                val file = File.createTempFile("known_hosts", "").apply { deleteOnExit() }
+                file.writeText(HostEntry(null, entryHost, KeyType.ED25519, known).line + "\n")
+                assertEquals(entryHost, true, promptFor(file, port, ecdsaKey()).isMismatch)
+                assertFalse(BackgroundKnownHostsVerifier(file).verify("hosta", port, ecdsaKey()))
+            }
+        }
+    }
+
+    @Test
+    fun `a host with no entry, or only a cert authority, is a first connection`() {
+        val file = File.createTempFile("known_hosts", "").apply { deleteOnExit() }
+        file.writeText(HostEntry(Marker.CA_CERT, "hosta", KeyType.ED25519, ed25519Key()).line + "\n")
+        assertEquals(false, promptFor(file, 22, ecdsaKey()).isMismatch)
+        assertFalse(BackgroundKnownHostsVerifier(file).verify("hosta", 22, ecdsaKey()))
+    }
+
+    @Test
+    fun `accepting a second key type keeps the first`() {
+        val file = File.createTempFile("known_hosts", "").apply { deleteOnExit() }
+        val first = HostEntry(null, "hosta", KeyType.ED25519, ed25519Key()).line
+        file.writeText(first + "\n")
+        val gate = HostVerificationGate()
+        acceptOnBackgroundThread(gate) { TestVerifier(file, gate).unverifiable("hosta", ecdsaKey()) }
+        assertEquals(2, file.readLines().size)
+        assertTrue(file.readLines().contains(first))
     }
 }
