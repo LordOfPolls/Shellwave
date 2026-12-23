@@ -1,6 +1,7 @@
 package io.github.lordofpolls.shellwave.ssh
 
 import com.hierynomus.sshj.key.KeyAlgorithms
+import net.schmizz.keepalive.KeepAliveProvider
 import net.schmizz.sshj.DefaultConfig
 import net.schmizz.sshj.SSHClient
 import net.schmizz.sshj.common.Factory
@@ -49,6 +50,7 @@ private val keystoreCapableEcdsaFactory = object : Factory.Named<Signature> {
 }
 
 internal fun sshConfig() = DefaultConfig().apply {
+    keepAliveProvider = KeepAliveProvider.KEEP_ALIVE
     keyAlgorithms = keyAlgorithms.map {
         if (it.name == ECDSA_P256) {
             KeyAlgorithms.Factory(ECDSA_P256, keystoreCapableEcdsaFactory, KeyType.ECDSA256)

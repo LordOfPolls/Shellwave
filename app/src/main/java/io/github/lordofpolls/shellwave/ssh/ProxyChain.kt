@@ -6,6 +6,7 @@ import io.github.lordofpolls.shellwave.core.db.dao.HostDao
 import io.github.lordofpolls.shellwave.core.db.entities.HostEntity
 import net.schmizz.sshj.SSHClient
 import net.schmizz.sshj.common.DisconnectReason
+import net.schmizz.sshj.connection.channel.direct.DirectConnection
 import net.schmizz.sshj.transport.TransportException
 import net.schmizz.sshj.transport.verification.HostKeyVerifier
 import net.schmizz.sshj.userauth.method.ChallengeResponseProvider
@@ -154,7 +155,7 @@ internal fun connectChainAndAuthenticate(
             val prev = previous
             // Channel before client in the list, so teardown closes the client first and its
             // disconnect message still has the channel to travel over.
-            val channel = prev?.newDirectConnection(hop.hostname, hop.port)?.also(chain::add)
+            val channel = prev?.openTunnel(hop.hostname, hop.port)?.also(chain::add)
             val client = newSshClient(chain)
             chain.add(client)
             val hopSign = SignTarget(signOwner, "jump host ${hop.username}@${hop.hostname}", chain)
@@ -183,7 +184,7 @@ internal fun connectChainAndAuthenticate(
             previous = client
         }
         onProgress(hops.size, ConnectStep.CONNECTING)
-        val finalChannel = previous?.newDirectConnection(targetHost, targetPort)?.also(chain::add)
+        val finalChannel = previous?.openTunnel(targetHost, targetPort)?.also(chain::add)
         chain.add(finalSsh)
         if (finalChannel == null) {
             connectAndAuthenticate(
@@ -211,6 +212,21 @@ internal fun connectChainAndAuthenticate(
     } catch (e: Exception) {
         chain.disconnect()
         throw e
+    }
+}
+
+/**
+ * A tunnel has no socket to set a timeout on, so the channel's read timeout bounds the ident wait.
+ * sshj fixes it when the channel is built, and the transport reader carries on past it afterwards.
+ */
+internal fun SSHClient.openTunnel(host: String, port: Int, readTimeoutMs: Int = IDENT_TIMEOUT_MS): DirectConnection {
+    val config = transport.config
+    val previous = config.channelReadTimeoutMs
+    config.channelReadTimeoutMs = readTimeoutMs
+    try {
+        return newDirectConnection(host, port)
+    } finally {
+        config.channelReadTimeoutMs = previous
     }
 }
 

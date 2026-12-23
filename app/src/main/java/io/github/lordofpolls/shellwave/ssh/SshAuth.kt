@@ -25,6 +25,10 @@ private const val KEX_TIMEOUT_MS = 180_000
 // retry limit, which is minutes.
 internal const val CONNECT_TIMEOUT_MS = 15_000
 
+// Bounds the wait for the server's ident line, which otherwise never ends on a silent server. Stays
+// set afterwards: the transport reader carries on past a read timeout, so KEX_TIMEOUT_MS is unaffected.
+internal const val IDENT_TIMEOUT_MS = 30_000
+
 /**
  * Connect and authenticate one [SSHClient] - the half of "open an SSH connection" that has nothing
  * to do with what happens afterwards (a PTY + shell for SshConnection, a headless `exec` for
@@ -45,6 +49,7 @@ internal fun connectAndAuthenticate(
     authMethod: AuthMethod,
     hostKeyVerifier: HostKeyVerifier,
     signTarget: SignTarget,
+    identTimeoutMs: Int = IDENT_TIMEOUT_MS,
     onSigningIn: () -> Unit = {},
 ) {
     ssh.addHostKeyVerifier(hostKeyVerifier)
@@ -53,6 +58,7 @@ internal fun connectAndAuthenticate(
     ssh.connection.keepAlive.keepAliveInterval = KEEPALIVE_INTERVAL_SECONDS
     ssh.transport.timeoutMs = KEX_TIMEOUT_MS
     ssh.connectTimeout = CONNECT_TIMEOUT_MS
+    ssh.timeout = identTimeoutMs
     ssh.connect(host, port)
     onSigningIn()
     authenticate(ssh, username, authMethod, signTarget)
