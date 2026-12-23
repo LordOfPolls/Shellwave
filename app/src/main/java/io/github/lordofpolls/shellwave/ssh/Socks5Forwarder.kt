@@ -24,6 +24,10 @@ private const val PUMP_BUFFER_SIZE = 8192
 // Bounds a client that stalls mid-handshake; cleared before the relay phase.
 internal const val HANDSHAKE_TIMEOUT_MS = 5000
 
+// A relaying client blocks a thread per direction, so half as many clients as threads.
+private const val CLIENT_THREADS = 128
+private const val MAX_CLIENTS = CLIENT_THREADS / 2
+
 private const val SOCKS_VERSION = 5
 private const val METHOD_NO_AUTH: Byte = 0x00
 private const val METHOD_NO_ACCEPTABLE: Byte = 0xFF.toByte()
@@ -55,7 +59,8 @@ private data class SocksTarget(val host: String, val port: Int)
  * listener had gone.
  *
  * Each client's handshake, target connect and pump run in their own child coroutine on [scope], so
- * a slow client or refused target cannot stall the accept loop.
+ * a slow client or refused target cannot stall the accept loop. They block on their own view of
+ * Dispatchers.IO, so a busy proxy cannot starve the rest of the app of IO threads.
  *
  * Nothing is resolved on this device: [readConnectRequest] builds the target string from the wire
  * bytes and passes it to SSHClient.newDirectConnection untouched, so the SSH server resolves the
@@ -71,6 +76,7 @@ internal class Socks5Forwarder(
     },
 ) {
     private val activeSockets = ConcurrentHashMap.newKeySet<Socket>()
+    private val clientDispatcher = Dispatchers.IO.limitedParallelism(CLIENT_THREADS)
 
     /** Blocking accept loop - call from a dedicated coroutine. */
     fun listen() {
@@ -81,8 +87,12 @@ internal class Socks5Forwarder(
                 } catch (e: SocketException) {
                     if (serverSocket.isClosed) break else throw e
                 }
+            if (activeSockets.size >= MAX_CLIENTS) {
+                runCatching { socket.close() }
+                continue
+            }
             activeSockets += socket
-            scope.launch(Dispatchers.IO) {
+            scope.launch(clientDispatcher) {
                 try {
                     handleClient(socket)
                 } catch (e: IOException) {
@@ -200,7 +210,7 @@ internal class Socks5Forwarder(
 
     /** `withContext` waits for both child pumps, so this suspends until the connection is fully done. */
     private suspend fun pumpBothDirections(socket: Socket, channel: DirectConnection) {
-        withContext(Dispatchers.IO) {
+        withContext(clientDispatcher) {
             launch {
                 pumpOneWay(
                     socket.getInputStream(),

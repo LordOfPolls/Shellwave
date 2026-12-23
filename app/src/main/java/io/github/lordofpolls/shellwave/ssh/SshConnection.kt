@@ -47,6 +47,8 @@ import java.io.InputStream
 import java.io.OutputStream
 import java.net.InetSocketAddress
 import java.net.ServerSocket
+import java.net.Socket
+import java.net.SocketException
 import java.util.EnumSet
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
@@ -96,9 +98,8 @@ open class SshConnection(
     private val onDisconnected: (clean: Boolean) -> Unit = {},
     /**
      * Fires when a running local or dynamic forward's accept loop ends on its own - `error == null` for
-     * a deliberate [stopForward]/[stopAllForwards] call (sshj's [LocalPortForwarder.listen] /
-     * Socks5Forwarder.listen both return normally once their [ServerSocket] is closed: see
-     * [startLocalForward]/[startDynamicForward]'s docs), or non-null for a genuine runtime failure. Not
+     * a deliberate [stopForward]/[stopAllForwards] call (closing the [ServerSocket] ends both
+     * [serveForward] and Socks5Forwarder.listen normally), or non-null for a genuine runtime failure. Not
      * fired for [startLocalForward]/[startRemoteForward]/[startDynamicForward] themselves failing to
      * start in the first place: that is reported synchronously via their `Result`, which is all
      * `SessionManager.startForwardInternal` needs for that case.
@@ -128,13 +129,16 @@ open class SshConnection(
 
     // Keyed by PortForwardEntity.id rather than bind port, since SessionManager always addresses a
     // forward by its stored row id.
-    private val localForwarders = ConcurrentHashMap<Long, LocalPortForwarder>()
+    // The listening socket and not sshj's LocalPortForwarder, whose close() interrupts the pooled
+    // thread running it.
+    private val localForwarders = ConcurrentHashMap<Long, ServerSocket>()
     private val remoteForwards = ConcurrentHashMap<Long, RemotePortForwarder.Forward>()
 
-    // A separate map from localForwarders, since a SOCKS5 listener has no sshj LocalPortForwarder
-    // of its own to hold. Not merged into one `Any`-typed map, so stopForward/stopAllForwards stay
-    // straight-line code.
     private val dynamicForwarders = ConcurrentHashMap<Long, Socks5Forwarder>()
+
+    // Guards registration against a teardown that has already swept the maps.
+    private val forwardLock = Any()
+    private var forwardsStopped = false
 
     // The SFTP client, or nothing on the SCP fallback path - SCPFileTransfer opens and closes its
     // own Session per call and exposes no handle to interrupt early, so cancelActiveTransfer is
@@ -635,8 +639,8 @@ open class SshConnection(
         targetPort: Int
     ): Result<Unit> =
         withContext(Dispatchers.IO) {
+            val serverSocket = ForwardServerSocket()
             try {
-                val serverSocket = ServerSocket()
                 serverSocket.reuseAddress = true
                 serverSocket.bind(InetSocketAddress(bindAddress, bindPort))
                 val forwarder = ssh.newLocalPortForwarder(
@@ -647,23 +651,37 @@ open class SshConnection(
                         targetPort
                     ), serverSocket
                 )
-                localForwarders[forwardId] = forwarder
+                register { localForwarders[forwardId] = serverSocket }
                 scope.launch(Dispatchers.IO) {
                     try {
-                        forwarder.listen()
-                        onForwardStopped(forwardId, null)
+                        // sshj interrupts the thread it is given on close, so it gets one that never runs.
+                        val neverStarted = Thread()
+                        serveForward(serverSocket, { ssh.transport.isRunning }) { forwarder.listen(neverStarted) }
+                        if (!localForwarders.superseded(forwardId, serverSocket)) onForwardStopped(forwardId, null)
                     } catch (e: IOException) {
                         Log.w(LOG_TAG, "local forward $forwardId stopped: ${e.message}")
-                        onForwardStopped(forwardId, e.message ?: "Forward stopped unexpectedly")
+                        if (!localForwarders.superseded(forwardId, serverSocket)) {
+                            onForwardStopped(forwardId, e.message ?: "Forward stopped unexpectedly")
+                        }
                     } finally {
-                        localForwarders.remove(forwardId)
+                        runCatching { serverSocket.close() }
+                        localForwarders.remove(forwardId, serverSocket)
                     }
                 }
                 Result.success(Unit)
             } catch (e: IOException) {
+                runCatching { serverSocket.close() }
+                Result.failure(e)
+            } catch (e: IllegalArgumentException) {
+                runCatching { serverSocket.close() }
                 Result.failure(e)
             }
         }
+
+    private fun register(add: () -> Unit) = synchronized(forwardLock) {
+        if (forwardsStopped) throw IOException("Connection closed")
+        add()
+    }
 
     /**
      * No accept loop here: [RemotePortForwarder.bind] sends the `tcpip-forward` global request, and
@@ -687,9 +705,16 @@ open class SshConnection(
                         RemotePortForwarder.Forward(bindAddress, bindPort),
                         SocketForwardingConnectListener(InetSocketAddress(targetHost, targetPort)),
                     )
-                remoteForwards[forwardId] = forward
+                try {
+                    register { remoteForwards[forwardId] = forward }
+                } catch (e: IOException) {
+                    runCatching { ssh.remotePortForwarder.cancel(forward) }
+                    throw e
+                }
                 Result.success(Unit)
             } catch (e: IOException) {
+                Result.failure(e)
+            } catch (e: IllegalArgumentException) {
                 Result.failure(e)
             }
         }
@@ -704,12 +729,12 @@ open class SshConnection(
         bindPort: Int
     ): Result<Unit> =
         withContext(Dispatchers.IO) {
+            val serverSocket = ServerSocket()
             try {
-                val serverSocket = ServerSocket()
                 serverSocket.reuseAddress = true
                 serverSocket.bind(InetSocketAddress(bindAddress, bindPort))
                 val forwarder = Socks5Forwarder(ssh, serverSocket, scope)
-                dynamicForwarders[forwardId] = forwarder
+                register { dynamicForwarders[forwardId] = forwarder }
                 scope.launch(Dispatchers.IO) {
                     try {
                         forwarder.listen()
@@ -718,11 +743,16 @@ open class SshConnection(
                         Log.w(LOG_TAG, "dynamic forward $forwardId stopped: ${e.message}")
                         onForwardStopped(forwardId, e.message ?: "Forward stopped unexpectedly")
                     } finally {
-                        dynamicForwarders.remove(forwardId)
+                        forwarder.close()
+                        dynamicForwarders.remove(forwardId, forwarder)
                     }
                 }
                 Result.success(Unit)
             } catch (e: IOException) {
+                runCatching { serverSocket.close() }
+                Result.failure(e)
+            } catch (e: IllegalArgumentException) {
+                runCatching { serverSocket.close() }
                 Result.failure(e)
             }
         }
@@ -748,6 +778,7 @@ open class SshConnection(
      * here is only to forget about it locally.
      */
     open fun stopAllForwards() {
+        synchronized(forwardLock) { forwardsStopped = true }
         localForwarders.keys.toList()
             .forEach { id -> localForwarders.remove(id)?.let { runCatching { it.close() } } }
         remoteForwards.keys.toList().forEach { id ->
@@ -1119,6 +1150,41 @@ open class SshConnection(
             }
         }
 }
+
+/**
+ * Fails `accept` on a closed socket with a plain `IOException`. sshj's accept loop swallows the
+ * `SocketException` and spins unless its thread was also interrupted.
+ */
+internal class ForwardServerSocket : ServerSocket() {
+    override fun accept(): Socket =
+        try {
+            super.accept()
+        } catch (e: SocketException) {
+            if (isClosed) throw IOException("Listener closed", e) else throw e
+        }
+}
+
+/**
+ * Runs [listen] until [serverSocket] is closed. sshj ends its loop when opening the channel for any
+ * one client fails, a refused target included, so it is restarted while the transport is up.
+ */
+internal fun serveForward(serverSocket: ServerSocket, transportUp: () -> Boolean, listen: () -> Unit) {
+    while (true) {
+        try {
+            listen()
+            return
+        } catch (e: IOException) {
+            if (serverSocket.isClosed) return
+            if (!transportUp()) throw e
+            Log.i(LOG_TAG, "forwarded connection failed: ${e.message}")
+            // accept() failing for good, out of file descriptors say, must not spin.
+            Thread.sleep(100)
+        }
+    }
+}
+
+/** Closing a listener can leave its loop in a channel open for seconds, by when a restart may own [id]. */
+internal fun <T : Any> Map<Long, T>.superseded(id: Long, owner: T): Boolean = get(id).let { it != null && it !== owner }
 
 // A banner is a notice the server sends before login, so it gets no say over the terminal:
 // without the filter it could set the title or write the clipboard through OSC 52.
