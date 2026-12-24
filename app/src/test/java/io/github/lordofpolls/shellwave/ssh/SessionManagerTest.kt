@@ -28,6 +28,7 @@ import net.schmizz.sshj.common.DisconnectReason
 import net.schmizz.sshj.transport.TransportException
 import net.schmizz.sshj.transport.verification.HostKeyVerifier
 import net.schmizz.sshj.userauth.UserAuthException
+import net.schmizz.sshj.userauth.method.ChallengeResponseProvider
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -1028,6 +1029,75 @@ class SessionManagerTest {
             promptAnswered,
         )
         assertFalse(promptThread.isAlive)
+    }
+
+    private class Hopping(
+        val manager: SessionManager,
+        val id: Long,
+        val gate: KeyboardInteractiveGate,
+        val jump: ChallengeResponseProvider,
+        val connection: FakeSshConnection,
+    )
+
+    private fun openThroughAnInteractiveJumpHost(): Hopping {
+        val tempDir = createTempDir()
+        val gate = KeyboardInteractiveGate()
+        val jump = gate.newProvider()
+        val context = FakeContext(tempDir)
+        val manager = SessionManager(
+            context,
+            EmptyHostDao(),
+            FakeTerminalProfileDao(),
+            FakeColorSchemeDao(),
+            FakePortForwardDao(),
+            HostVerificationGate(),
+            gate,
+            NoopSessionAlerts(context),
+        )
+        lateinit var fake: FakeSshConnection
+        manager.connectionFactory = { _ ->
+            FakeSshConnection(CoroutineScope(SupervisorJob() + Dispatchers.Default), FakeContext(tempDir)).also { fake = it }
+        }
+        val hop = ProxyHop("bastion.invalid", 22, "jump", AuthMethod.KeyboardInteractive(jump))
+        val id = manager.openSession(spec().copy(proxyHops = listOf(hop)))
+        manager.beginConnectIfNeeded(id, 80, 24, 8, 16)
+        waitUntil(message = "timed out waiting for connect()") { fake.connectStarted }
+        return Hopping(manager, id, gate, jump, fake)
+    }
+
+    private fun promptFrom(gate: KeyboardInteractiveGate, provider: ChallengeResponseProvider): Thread =
+        Thread { provider.getResponse("password:", false) }.apply {
+            isDaemon = true
+            start()
+            waitUntil(message = "timed out waiting for the prompt") { gate.pending.value.isNotEmpty() }
+        }
+
+    @Test
+    fun jumpHostPrompt_namesTheHopAndTheLabelGoesWithTheAttempt() {
+        val hopping = openThroughAnInteractiveJumpHost()
+        val prompting = promptFrom(hopping.gate, hopping.jump)
+        assertEquals("jump host jump@bastion.invalid", hopping.gate.pending.value.values.single().sessionLabel)
+        hopping.gate.pending.value.values.single().respond("x")
+        prompting.join(5_000)
+
+        hopping.connection.connectGate.complete(Unit)
+        waitUntil(message = "timed out waiting for CONNECTED") { summaryOf(hopping.manager, hopping.id).status == SessionStatus.CONNECTED }
+        waitUntil(message = "timed out waiting for the label to clear") {
+            val after = promptFrom(hopping.gate, hopping.jump)
+            val label = hopping.gate.pending.value.values.single().sessionLabel
+            hopping.gate.pending.value.values.single().respond("x")
+            after.join(5_000)
+            label.isEmpty()
+        }
+    }
+
+    @Test
+    fun closeSession_completesAJumpHostsPendingPrompt() {
+        val hopping = openThroughAnInteractiveJumpHost()
+        val prompting = promptFrom(hopping.gate, hopping.jump)
+        hopping.manager.closeSession(hopping.id)
+        prompting.join(5_000)
+        assertFalse(prompting.isAlive)
     }
 
     /**

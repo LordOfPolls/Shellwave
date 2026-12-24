@@ -215,6 +215,10 @@ internal fun connectChainAndAuthenticate(
     }
 }
 
+internal fun promptProviders(authMethod: AuthMethod, hops: List<ProxyHop>, targetLabel: String) =
+    (hops.map { it.authMethod to "jump host ${it.username}@${it.hostname}" } + (authMethod to targetLabel))
+        .mapNotNull { (method, label) -> (method as? AuthMethod.KeyboardInteractive)?.let { it.provider to label } }
+
 /**
  * A tunnel has no socket to set a timeout on, so the channel's read timeout bounds the ident wait.
  * sshj fixes it when the channel is built, and the transport reader carries on past it afterwards.

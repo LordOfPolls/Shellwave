@@ -100,19 +100,15 @@ constructor(
             0L,
             runLabel
         )
-        (authMethod as? AuthMethod.KeyboardInteractive)?.let {
-            keyboardInteractiveGate.label(
-                it.provider,
-                runLabel
-            )
-        }
+        val prompts = promptProviders(authMethod, hops, runLabel)
+        prompts.forEach { (provider, label) -> keyboardInteractiveGate.label(provider, label) }
         return try {
             connectExecCapture(hostname, port, username, authMethod, command, knownHosts, hops)
         } finally {
             // Every caller must do this once the attempt ends, whether or not a prompt was ever
             // raised; see HostVerificationGate/KeyboardInteractiveGate's class docs.
             knownHosts.cancel()
-            (authMethod as? AuthMethod.KeyboardInteractive)?.let { keyboardInteractiveGate.cancel(it.provider) }
+            prompts.forEach { (provider, _) -> keyboardInteractiveGate.cancel(provider) }
         }
     }
 

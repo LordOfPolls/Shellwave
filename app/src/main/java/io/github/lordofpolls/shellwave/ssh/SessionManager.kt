@@ -357,6 +357,11 @@ constructor(
 
     private fun specLabel(spec: ConnectionSpec) = "${spec.username}@${spec.hostname}:${spec.port}"
 
+    /** Each keyboard-interactive provider on the route, with the name its prompt shows. */
+    private fun promptProviders(spec: ConnectionSpec, targetLabel: String) =
+        (spec.proxyHops.map { it.authMethod to "jump host ${it.username}@${it.hostname}" } + (spec.authMethod to targetLabel))
+            .mapNotNull { (method, label) -> (method as? AuthMethod.KeyboardInteractive)?.let { it.provider to label } }
+
     // The status flip is the claim: the backoff loop and a manual retry can race, and only the one
     // that moves the entry out of [from] may start an attempt.
     private fun claimAttempt(entry: Entry, vararg from: SessionStatus): Boolean =
@@ -391,11 +396,7 @@ constructor(
         entry.agentKeys = emptyList()
         entry.connection.disconnect()
         signApprovalsOf(entry.spec.authMethod, entry.spec.proxyHops).firstOrNull()?.gate?.cancel(entry.connection)
-        (entry.spec.authMethod as? AuthMethod.KeyboardInteractive)?.let {
-            keyboardInteractiveGate.cancel(
-                it.provider
-            )
-        }
+        promptProviders(entry.spec, entry.label).forEach { (provider, _) -> keyboardInteractiveGate.cancel(provider) }
         publish()
     }
 
@@ -614,12 +615,8 @@ constructor(
         )
         // Re-labelled on every attempt (including reconnects), since cancel() below clears it - see
         // KeyboardInteractiveGate.label's doc.
-        (spec.authMethod as? AuthMethod.KeyboardInteractive)?.let {
-            keyboardInteractiveGate.label(
-                it.provider,
-                entry.label
-            )
-        }
+        val prompts = promptProviders(spec, entry.label)
+        prompts.forEach { (provider, label) -> keyboardInteractiveGate.label(provider, label) }
         // Per-host overrides, read fresh on every attempt rather than cached: an override edited
         // while this session was disconnected should be honoured by its next connection. Falls back
         // host override -> app-wide default -> code default, and a deleted override row falls back
@@ -717,11 +714,7 @@ constructor(
             knownHosts.cancel()
             // Same reasoning, for the keyboard-interactive prompt dialog: see
             // KeyboardInteractiveGate's class doc.
-            (spec.authMethod as? AuthMethod.KeyboardInteractive)?.let {
-                keyboardInteractiveGate.cancel(
-                    it.provider
-                )
-            }
+            prompts.forEach { (provider, _) -> keyboardInteractiveGate.cancel(provider) }
         }
         publish()
     }
