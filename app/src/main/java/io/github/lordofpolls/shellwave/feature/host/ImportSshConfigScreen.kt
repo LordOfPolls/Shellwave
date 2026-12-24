@@ -41,8 +41,8 @@ import io.github.lordofpolls.shellwave.core.crypto.CredentialVault
 import io.github.lordofpolls.shellwave.core.db.dao.CredentialDao
 import io.github.lordofpolls.shellwave.core.db.dao.HostDao
 import io.github.lordofpolls.shellwave.core.db.entities.CredentialEntity
-import io.github.lordofpolls.shellwave.core.db.entities.HostEntity
 import io.github.lordofpolls.shellwave.core.db.entities.credentialLabel
+import io.github.lordofpolls.shellwave.core.db.entities.HostEntity
 import io.github.lordofpolls.shellwave.ssh.ParsedSshConfig
 import io.github.lordofpolls.shellwave.ssh.ParsedSshHost
 import io.github.lordofpolls.shellwave.ssh.parseSshConfig
@@ -52,6 +52,7 @@ import io.github.lordofpolls.shellwave.ui.design.BackTopBar
 import io.github.lordofpolls.shellwave.ui.design.LocalReadableInset
 import io.github.lordofpolls.shellwave.ui.design.PickerRow
 import io.github.lordofpolls.shellwave.ui.design.RadioRow
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -111,7 +112,7 @@ private class ImportEntryState(
  * (pasted or SAF-picked, never the path the entry's own `IdentityFile` named), or
  * keyboard-interactive with no secret at all.
  *
- * An entry with nothing chosen can still be ticked, but [performImport] skips it and says why
+ * An entry with nothing chosen can still be ticked, but [importSshEntries] skips it and says why
  * rather than writing a broken row or inventing a placeholder credential.
  */
 @Composable
@@ -130,6 +131,7 @@ fun ImportSshConfigScreen(
     val entries = remember { mutableStateListOf<ImportEntryState>() }
     var importSummary by remember { mutableStateOf<List<String>?>(null) }
     var importing by remember { mutableStateOf(false) }
+    var importError by remember { mutableStateOf<String?>(null) }
 
     val existingHosts by hostDao.observeAll().collectAsState(initial = emptyList())
     val existingCredentials by credentialDao.observeAll().collectAsState(initial = emptyList())
@@ -144,6 +146,7 @@ fun ImportSshConfigScreen(
                 }.onSuccess { config ->
                     readError = null
                     importSummary = null
+                    importError = null
                     parsed = config
                     entries.clear()
                     entries += config.hosts.map { host ->
@@ -187,57 +190,32 @@ fun ImportSshConfigScreen(
             )
         }
 
-    /**
-     * Two passes, because `ProxyJump` can forward-reference an entry defined later in the file: the
-     * referenced host's new row id is not known until its own insert has happened. Pass one inserts
-     * every ready, selected entry with `proxyJumpHostId = null`; pass two repoints each inserted host
-     * at its jump target's freshly-assigned id, but only among hosts this same batch created. An alias
-     * matching a host from a previous import, or one the user did not select, is reported as "not
-     * selected" instead of silently resolved against an unrelated row.
-     */
     fun performImport() {
-        if (importing) return
+        if (importing || importSummary != null) return
         importing = true
+        importError = null
+        val selected =
+            entries.filter { it.selected }.map { state ->
+                SshImportEntry(
+                    alias = state.parsed.alias,
+                    hostname = state.hostNameOverride.trim(),
+                    port = parsePortOrNull(state.portOverride) ?: 22,
+                    username = state.usernameOverride,
+                    proxyJump = state.parsed.proxyJump,
+                    storeCredential = if (state.isReady()) ({ resolveCredentialId(state) }) else null,
+                )
+            }
         scope.launch {
-            val aliasToNewId = mutableMapOf<String, Long>()
-            val summary = mutableListOf<String>()
-            for (state in entries) {
-                if (!state.selected) continue
-                if (!state.isReady()) {
-                    summary += "${state.parsed.alias}: skipped - no credential chosen"
-                    continue
-                }
-                val credentialId = resolveCredentialId(state)
-                if (credentialId == null) {
-                    summary += "${state.parsed.alias}: skipped - no credential chosen"
-                    continue
-                }
-                val newId =
-                    hostDao.insert(
-                        HostEntity(
-                            label = state.parsed.alias,
-                            hostname = state.hostNameOverride.trim(),
-                            port = parsePortOrNull(state.portOverride) ?: 22,
-                            username = state.usernameOverride,
-                            credentialId = credentialId,
-                            lastConnectedAt = null,
-                            createdAt = System.currentTimeMillis(),
-                            proxyJumpHostId = null,
-                        ),
-                    )
-                aliasToNewId[state.parsed.alias] = newId
-                summary += "${state.parsed.alias}: imported"
+            try {
+                importSummary = importSshEntries(selected, hostDao)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                importError = "Nothing was imported: ${e.message ?: "something went wrong"}"
+            } finally {
+                importing = false
             }
-            for (state in entries) {
-                if (!state.selected) continue
-                val newId = aliasToNewId[state.parsed.alias] ?: continue
-                val jumpAlias = state.parsed.proxyJump ?: continue
-                val jumpId = aliasToNewId[jumpAlias] ?: continue
-                val host = hostDao.getById(newId) ?: continue
-                hostDao.update(host.copy(proxyJumpHostId = jumpId))
-            }
-            importSummary = summary
-        }.invokeOnCompletion { if (importSummary == null) importing = false }
+        }
     }
 
     Column(modifier = modifier.fillMaxSize()) {
@@ -327,6 +305,7 @@ fun ImportSshConfigScreen(
                                 existingCredentials = existingCredentials
                             )
                         }
+                        importError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                         Button(
                             onClick = ::performImport,
                             enabled = !importing && entries.any { it.selected && it.isReady() }) {
@@ -346,7 +325,7 @@ fun ImportSshConfigScreen(
     }
 }
 
-/** Recomputed live against the current selection - see [performImport] for what "resolved" means. */
+/** Recomputed live against the current selection - see [importSshEntries] for what "resolved" means. */
 private fun proxyJumpStatusFor(
     state: ImportEntryState,
     allEntries: List<ImportEntryState>

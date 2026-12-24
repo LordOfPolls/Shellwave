@@ -53,6 +53,12 @@ interface HostDao {
     @Query("SELECT COUNT(*) FROM hosts WHERE credentialId = :credentialId")
     suspend fun countHostsUsingCredential(credentialId: Long): Int
 
+    /** What [block] writes, through any DAO of this database, commits or rolls back together. */
+    @Transaction
+    suspend fun inTransaction(block: suspend () -> Unit) {
+        block()
+    }
+
     @Query("UPDATE hosts SET lastConnectedAt = :timestamp WHERE id = :id")
     suspend fun touchLastConnected(id: Long, timestamp: Long)
 
