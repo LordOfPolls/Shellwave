@@ -276,6 +276,39 @@ class ConfigImportTest {
     }
 
     @Test
+    fun importedTunnelsAndScriptsArriveUntrusted() {
+        val notes = mutableListOf<String>()
+        val parsed = parseConfigImport(export()).copy(portForwards = listOf(forward.copy(bindAddress = "0.0.0.0")))
+
+        val safe = parsed.withoutImportedTrust(notes)
+
+        assertEquals(listOf(forward.copy(bindAddress = null, autoStart = false)), safe.portForwards)
+        assertEquals(false, safe.scripts.single().allowAutomation)
+        assertEquals(3, notes.size)
+    }
+
+    @Test
+    fun theNotesDescribeWhatActuallyChanged() {
+        val notes = mutableListOf<String>()
+        val remote = forward.copy(type = "REMOTE", bindAddress = "0.0.0.0", autoStart = false)
+
+        parseConfigImport(export()).copy(portForwards = listOf(remote)).withoutImportedTrust(notes)
+
+        assertTrue(notes[0], "from the server itself" in notes[0])
+        assertTrue(notes[1], "\"Let other apps run this script\"" in notes[1])
+    }
+
+    @Test
+    fun anExistingTileChoiceIsKept() {
+        val notes = mutableListOf<String>()
+
+        assertEquals(5L, tileScriptToSet(current = null, imported = 5, notes = notes))
+        assertTrue(notes.isEmpty())
+        assertNull(tileScriptToSet(current = 2, imported = 5, notes = notes))
+        assertEquals(1, notes.size)
+    }
+
+    @Test
     fun summaryCountsReadAsProse() {
         val summary =
             ConfigImportSummary(hosts = 2, credentials = 1, keyBarLayouts = 3, notes = listOf("a note"))

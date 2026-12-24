@@ -192,6 +192,13 @@ private fun TunnelRow(
             // splitting the suffix out: it is a parenthetical clarifying which side a bare port
             // binds on, and breaking the line in two would read worse.
             MachineText(summary, style = MaterialTheme.typography.bodyMedium)
+            if (type != PortForwardType.REMOTE && forward.bindAddress in setOf("0.0.0.0", "::")) {
+                Text(
+                    "Listens on all interfaces: other devices on this network can use it.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp)

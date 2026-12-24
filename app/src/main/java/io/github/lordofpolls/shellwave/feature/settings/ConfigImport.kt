@@ -325,8 +325,9 @@ constructor(
             restore(parseConfigImport(text))
         }
 
-    private suspend fun restore(parsed: ParsedConfig): ConfigImportSummary {
+    private suspend fun restore(file: ParsedConfig): ConfigImportSummary {
         val notes = mutableListOf<String>()
+        val parsed = file.withoutImportedTrust(notes)
         val inserted =
             db.withTransaction {
                 // Before as well as after: insertRows overwrites the default row, and with it the
@@ -449,9 +450,11 @@ constructor(
         settings.widgetPinnedScriptIds
             .mapNotNull { scriptIds[it] }
             .forEach { WidgetPreferences.setPinned(context, it, pinned = true) }
-        settings.quickSettingsTileScriptId
-            ?.let { scriptIds[it] }
-            ?.let { WidgetPreferences.setQsTileScriptId(context, it) }
+        tileScriptToSet(
+            current = WidgetPreferences.qsTileScriptId(context),
+            imported = settings.quickSettingsTileScriptId?.let { scriptIds[it] },
+            notes = notes,
+        )?.let { WidgetPreferences.setQsTileScriptId(context, it) }
 
         if (settings.automationWasEnabled == true) {
             notes +=
@@ -459,6 +462,40 @@ constructor(
                     "off - turn it on yourself, then copy the new token into whatever calls it."
         }
     }
+}
+
+/** A file from elsewhere doesn't get to open ports or arm scripts; the user turns those on here. */
+internal fun ParsedConfig.withoutImportedTrust(notes: MutableList<String>): ParsedConfig =
+    copy(
+        portForwards =
+            portForwards.map { forward ->
+                val name = "Tunnel on port ${forward.bindPort}"
+                if (forward.bindAddress != null && forward.bindAddress != "127.0.0.1") {
+                    notes +=
+                        if (forward.type == PortForwardType.REMOTE.name) {
+                            "$name: now accepts connections only from the server itself."
+                        } else {
+                            "$name: now listens on this device only. Edit it to open it to the network."
+                        }
+                }
+                if (forward.autoStart) notes += "$name: auto-start was turned off."
+                forward.copy(bindAddress = null, autoStart = false)
+            },
+        scripts =
+            scripts.map { script ->
+                if (script.allowAutomation) {
+                    notes += "${script.name}: \"Let other apps run this script\" was turned off."
+                }
+                script.copy(allowAutomation = false)
+            },
+    )
+
+/** The tile holds one script, so an import only fills it when it is empty. */
+internal fun tileScriptToSet(current: Long?, imported: Long?, notes: MutableList<String>): Long? {
+    if (imported == null) return null
+    if (current == null) return imported
+    notes += "Your Quick Settings tile kept its current script."
+    return null
 }
 
 private fun HostEntity.importName(): String = label ?: "$username@$hostname"
