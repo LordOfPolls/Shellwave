@@ -30,6 +30,8 @@ fun runOutcomeMessage(exitStatus: Int?, stdout: String, stderr: String): String 
     val output = stdout.ifBlank { stderr }.trim()
     return when {
         exitStatus != null && exitStatus != 0 -> "Exited with status $exitStatus.\n$output".trim()
+        exitStatus == null && output.isNotEmpty() ->
+            "The script was killed or didn't report an exit status.\n$output"
         output.isNotEmpty() -> output
         exitStatus == null -> "Finished - exit status unknown."
         else -> "Finished successfully."

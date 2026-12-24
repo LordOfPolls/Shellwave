@@ -39,6 +39,12 @@ class ScriptRunOutcomeTest {
     }
 
     @Test
+    fun `output without an exit status is not presented as success`() {
+        val message = runOutcomeMessage(null, "halfway\n", "")
+        assertEquals("The script was killed or didn't report an exit status.\nhalfway", message)
+    }
+
+    @Test
     fun `a truncation marker survives into the notification`() {
         val message = runOutcomeMessage(0, mark("a lot of output", truncated = true), "")
         assertTrue(message, message.contains("truncated"))
