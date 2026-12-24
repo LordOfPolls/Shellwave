@@ -112,6 +112,8 @@ private class EmptyHostDao : HostDao {
 
     override suspend fun countHostsUsingCredential(credentialId: Long): Int = TODO("not used")
 
+    override suspend fun deleteUnusedTerminalProfile(id: Long) = TODO()
+    override suspend fun deleteUnusedColorScheme(id: Long) = TODO()
     override suspend fun touchLastConnected(id: Long, timestamp: Long) {
         touchCalls.incrementAndGet()
     }

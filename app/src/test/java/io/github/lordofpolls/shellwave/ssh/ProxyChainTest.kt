@@ -25,6 +25,8 @@ private class ProxyChainFakeHostDao(private val hosts: Map<Long, HostEntity>) : 
     override suspend fun getProxyJumpDependents(hostId: Long): List<HostEntity> = TODO()
     override suspend fun countOtherHostsUsingCredential(credentialId: Long, excludeHostId: Long): Int = TODO()
     override suspend fun countHostsUsingCredential(credentialId: Long): Int = TODO()
+    override suspend fun deleteUnusedTerminalProfile(id: Long) = TODO()
+    override suspend fun deleteUnusedColorScheme(id: Long) = TODO()
     override suspend fun touchLastConnected(id: Long, timestamp: Long) = TODO()
     override suspend fun countConnect(id: Long) = TODO()
 

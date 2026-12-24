@@ -59,6 +59,19 @@ interface HostDao {
         block()
     }
 
+    // Never the app-wide default (the lowest id), never a row a host still points at.
+    @Query(
+        "DELETE FROM terminal_profiles WHERE id = :id AND id > (SELECT MIN(id) FROM terminal_profiles) " +
+            "AND NOT EXISTS (SELECT 1 FROM hosts WHERE terminalProfileId = :id)",
+    )
+    suspend fun deleteUnusedTerminalProfile(id: Long)
+
+    @Query(
+        "DELETE FROM color_schemes WHERE id = :id AND id > (SELECT MIN(id) FROM color_schemes) " +
+            "AND NOT EXISTS (SELECT 1 FROM hosts WHERE colorSchemeId = :id)",
+    )
+    suspend fun deleteUnusedColorScheme(id: Long)
+
     @Query("UPDATE hosts SET lastConnectedAt = :timestamp WHERE id = :id")
     suspend fun touchLastConnected(id: Long, timestamp: Long)
 

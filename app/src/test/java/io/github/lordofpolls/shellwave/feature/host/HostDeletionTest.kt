@@ -33,6 +33,8 @@ private class FakeHostDao(
         hosts.values.count { it.credentialId == credentialId && it.id != excludeHostId }
     override suspend fun countHostsUsingCredential(credentialId: Long): Int =
         hosts.values.count { it.credentialId == credentialId }
+    override suspend fun deleteUnusedTerminalProfile(id: Long) = TODO()
+    override suspend fun deleteUnusedColorScheme(id: Long) = TODO()
     override suspend fun touchLastConnected(id: Long, timestamp: Long) = TODO()
     override suspend fun countConnect(id: Long) = TODO()
 

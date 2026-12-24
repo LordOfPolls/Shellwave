@@ -99,6 +99,7 @@ import io.github.lordofpolls.shellwave.ssh.publicKeyLineOf
 import io.github.lordofpolls.shellwave.ssh.readKeyText
 import io.github.lordofpolls.shellwave.ssh.resolveProxyHops
 import io.github.lordofpolls.shellwave.terminal.DEFAULT_COLOR_SCHEME
+import io.github.lordofpolls.shellwave.terminal.DEFAULT_TERMINAL_PROFILE
 import io.github.lordofpolls.shellwave.ui.design.BackTopBar
 import io.github.lordofpolls.shellwave.ui.design.CollapsibleSection
 import io.github.lordofpolls.shellwave.ui.design.ColorPickerDialog
@@ -181,15 +182,16 @@ fun AddEditHostScreen(
     val hardwareLevels = rememberHardwareLevels(storedKeys)
     var storedKeyId by rememberFormState<Long?>(existing?.id) { null }
     var detectingMac by remember { mutableStateOf(false) }
-    // Not saved: the override rows it edits are entities that can't be, so a restored editor
-    // would open empty.
-    var overrideEditor by remember(existing?.id) { mutableStateOf<OverrideEditor?>(null) }
+    var overrideEditor by rememberFormState<OverrideEditor?>(existing?.id) { null }
 
-    // Each override is its own dedicated row, shared with nothing. Null means "no override yet"; a
-    // non-null value is already persisted, inserted the moment the toggle is switched on, so its
-    // id is exactly what save() writes into HostEntity.
-    var terminalProfileOverride by rememberFormState<TerminalProfileEntity?>(existing?.id) { null }
-    var colorSchemeOverride by rememberFormState<ColorSchemeEntity?>(existing?.id) { null }
+    // Held here until Save, so Discard leaves the stored rows alone. "Loaded" separates "no override"
+    // from "not read yet", which Save must not take for a removal.
+    var profileLoaded by rememberFormState(existing?.id) { false }
+    var profileDraft by rememberFormState<List<Any?>?>(existing?.id) { null }
+    var schemeLoaded by rememberFormState(existing?.id) { false }
+    var schemeDraft by rememberFormState<List<Any?>?>(existing?.id) { null }
+    val terminalProfileOverride = profileDraft?.let(::terminalProfileFromDraft)
+    val colorSchemeOverride = schemeDraft?.let(::colorSchemeFromDraft)
     // The key bar points at one of the shared named layouts - a plain id, and no row this screen
     // owns.
     var keyBarLayoutId by rememberFormState(existing?.id) { existing?.keyBarLayoutId }
@@ -204,55 +206,39 @@ fun AddEditHostScreen(
     var customColorDialog by rememberFormState(existing?.id) { false }
     val groups by groupDao.observeAll().collectAsState(initial = emptyList())
 
-    LaunchedEffect(existing?.id, existing?.terminalProfileId) {
-        terminalProfileOverride =
-            existing?.terminalProfileId?.let { terminalProfileDao.getById(it) }
-    }
-    LaunchedEffect(existing?.id, existing?.colorSchemeId) {
-        colorSchemeOverride = existing?.colorSchemeId?.let { colorSchemeDao.getById(it) }
+    LaunchedEffect(existing?.id) {
+        if (existing == null) return@LaunchedEffect
+        if (!profileLoaded) {
+            val row = existing.terminalProfileId?.let { terminalProfileDao.getById(it) }
+            if (!profileLoaded) {
+                profileDraft = row?.toDraft()
+                profileLoaded = true
+            }
+        }
+        if (!schemeLoaded) {
+            val row = existing.colorSchemeId?.let { colorSchemeDao.getById(it) }
+            if (!schemeLoaded) {
+                schemeDraft = row?.toDraft()
+                schemeLoaded = true
+            }
+        }
     }
     val keyBarLayouts by keyBarLayoutDao.observeAll().collectAsState(initial = emptyList())
 
     // Tracked rather than compared with the host's ids: an override row can be gone while the host
     // still points at it, which would read as an edit forever.
-    var overridesToggled by rememberSaveable { mutableStateOf(false) }
+    var overridesChanged by rememberSaveable { mutableStateOf(false) }
 
-    fun enableProfileOverride() {
-        overridesToggled = true
-        scope.launch {
-            terminalProfileOverride = terminalProfileDao.insertOverride()
-        }
+    fun setProfileOverride(profile: TerminalProfileEntity?) {
+        overridesChanged = true
+        profileLoaded = true
+        profileDraft = profile?.toDraft()
     }
 
-    fun disableProfileOverride() {
-        val current = terminalProfileOverride ?: return
-        overridesToggled = true
-        terminalProfileOverride = null
-        scope.launch { terminalProfileDao.delete(current) }
-    }
-
-    fun saveProfileOverride(updated: TerminalProfileEntity) {
-        terminalProfileOverride = updated
-        scope.launch { terminalProfileDao.update(updated) }
-    }
-
-    fun enableSchemeOverride() {
-        overridesToggled = true
-        scope.launch {
-            colorSchemeOverride = colorSchemeDao.insertOverride()
-        }
-    }
-
-    fun disableSchemeOverride() {
-        val current = colorSchemeOverride ?: return
-        overridesToggled = true
-        colorSchemeOverride = null
-        scope.launch { colorSchemeDao.delete(current) }
-    }
-
-    fun saveSchemeOverride(updated: ColorSchemeEntity) {
-        colorSchemeOverride = updated
-        scope.launch { colorSchemeDao.update(updated) }
+    fun setSchemeOverride(scheme: ColorSchemeEntity?) {
+        overridesChanged = true
+        schemeLoaded = true
+        schemeDraft = scheme?.toDraft()
     }
 
     var authKind by rememberSaveable { mutableStateOf(AuthKind.PASSWORD) }
@@ -557,51 +543,43 @@ fun AddEditHostScreen(
                                 AuthKind.STORED_KEY -> return@launch
                             }
                     }
-                val now = System.currentTimeMillis()
-                if (existing == null) {
-                    hostDao.insert(
-                        HostEntity(
-                            label = label.ifBlank { null },
-                            hostname = hostname.trim(),
-                            port = portInt,
-                            username = username,
-                            credentialId = credentialId,
-                            lastConnectedAt = null,
-                            createdAt = now,
-                            resilientSession = resilientSession,
-                            terminalProfileId = terminalProfileOverride?.id,
-                            colorSchemeId = colorSchemeOverride?.id,
-                            keyBarLayoutId = keyBarLayoutId,
-                            proxyJumpHostId = proxyJumpHostId,
-                            macAddress = macAddress.ifBlank { null },
-                            groupId = groupId,
-                            color = color,
-                            agentForwarding = agentForwarding,
-                            agentKeyIdsJson = encodeAgentKeyIds(agentKeyIds),
-                        ),
+                val host =
+                    (existing ?: HostEntity(
+                        label = null,
+                        hostname = "",
+                        port = portInt,
+                        username = "",
+                        credentialId = credentialId,
+                        lastConnectedAt = null,
+                        createdAt = System.currentTimeMillis(),
+                    )).copy(
+                        label = label.ifBlank { null },
+                        hostname = hostname.trim(),
+                        port = portInt,
+                        username = username,
+                        credentialId = credentialId,
+                        resilientSession = resilientSession,
+                        keyBarLayoutId = keyBarLayoutId,
+                        proxyJumpHostId = proxyJumpHostId,
+                        macAddress = macAddress.ifBlank { null },
+                        groupId = groupId,
+                        position = existing?.position.takeIf { existing?.groupId == groupId },
+                        color = color,
+                        agentForwarding = agentForwarding,
+                        agentKeyIdsJson = encodeAgentKeyIds(agentKeyIds),
                     )
-                } else {
-                    hostDao.update(
-                        existing.copy(
-                            label = label.ifBlank { null },
-                            hostname = hostname.trim(),
-                            port = portInt,
-                            username = username,
-                            credentialId = credentialId,
-                            resilientSession = resilientSession,
-                            terminalProfileId = terminalProfileOverride?.id,
-                            colorSchemeId = colorSchemeOverride?.id,
-                            keyBarLayoutId = keyBarLayoutId,
-                            proxyJumpHostId = proxyJumpHostId,
-                            macAddress = macAddress.ifBlank { null },
-                            groupId = groupId,
-                            position = if (existing.groupId != groupId) null else existing.position,
-                            color = color,
-                            agentForwarding = agentForwarding,
-                            agentKeyIdsJson = encodeAgentKeyIds(agentKeyIds),
-                        ),
-                    )
-                }
+                saveHost(
+                    host = host,
+                    profile =
+                        if (profileLoaded) terminalProfileOverride
+                        else existing?.terminalProfileId?.let { terminalProfileDao.getById(it) },
+                    scheme =
+                        if (schemeLoaded) colorSchemeOverride
+                        else existing?.colorSchemeId?.let { colorSchemeDao.getById(it) },
+                    hostDao = hostDao,
+                    terminalProfileDao = terminalProfileDao,
+                    colorSchemeDao = colorSchemeDao,
+                )
                 saved = true
                 onDone()
             } catch (e: Exception) {
@@ -669,14 +647,14 @@ fun AddEditHostScreen(
                         terminalProfileOverride?.let {
                             TerminalProfileFields(
                                 profile = it,
-                                onChange = ::saveProfileOverride,
+                                onChange = ::setProfileOverride,
                                 previewScheme = colorSchemeOverride ?: appScheme ?: DEFAULT_COLOR_SCHEME,
                             )
                         }
 
                     OverrideEditor.COLOUR_SCHEME ->
                         colorSchemeOverride?.let {
-                            ColorSchemeFields(scheme = it, onChange = ::saveSchemeOverride)
+                            ColorSchemeFields(scheme = it, onChange = ::setSchemeOverride)
                         }
                 }
             }
@@ -698,7 +676,7 @@ fun AddEditHostScreen(
             agentKeyIds = agentKeyIds.toSet(),
             keyBarLayoutId = keyBarLayoutId,
             proxyJumpHostId = proxyJumpHostId,
-        ) || overridesToggled || password.isNotEmpty() || importedPem.isNotBlank() || generatedKey != null ||
+        ) || overridesChanged || password.isNotEmpty() || importedPem.isNotBlank() || generatedKey != null ||
                 certificateTouched || authKind != (originalAuthKind ?: AuthKind.PASSWORD) ||
                 (authKind == AuthKind.STORED_KEY && storedKeyId != existing?.credentialId)
 
@@ -1085,7 +1063,9 @@ fun AddEditHostScreen(
                         title = "Terminal profile override",
                         description = "Font, cursor and scrollback for this host only.",
                         checked = terminalProfileOverride != null,
-                        onCheckedChange = { on -> if (on) enableProfileOverride() else disableProfileOverride() },
+                        onCheckedChange = { on ->
+                            setProfileOverride(DEFAULT_TERMINAL_PROFILE.copy(name = "Host override").takeIf { on })
+                        },
                     )
                     if (terminalProfileOverride != null) {
                         SettingsRow(
@@ -1099,7 +1079,9 @@ fun AddEditHostScreen(
                         title = "Colour scheme override",
                         description = "A different palette for this host only.",
                         checked = colorSchemeOverride != null,
-                        onCheckedChange = { on -> if (on) enableSchemeOverride() else disableSchemeOverride() },
+                        onCheckedChange = { on ->
+                            setSchemeOverride(DEFAULT_COLOR_SCHEME.copy(name = "Custom").takeIf { on })
+                        },
                     )
                     if (colorSchemeOverride != null) {
                         SettingsRow(
