@@ -127,6 +127,7 @@ fun ImportSshConfigScreen(
     var parsed by remember { mutableStateOf<ParsedSshConfig?>(null) }
     val entries = remember { mutableStateListOf<ImportEntryState>() }
     var importSummary by remember { mutableStateOf<List<String>?>(null) }
+    var importing by remember { mutableStateOf(false) }
 
     val existingHosts by hostDao.observeAll().collectAsState(initial = emptyList())
     val existingCredentials by credentialDao.observeAll().collectAsState(initial = emptyList())
@@ -193,6 +194,8 @@ fun ImportSshConfigScreen(
      * selected" instead of silently resolved against an unrelated row.
      */
     fun performImport() {
+        if (importing) return
+        importing = true
         scope.launch {
             val aliasToNewId = mutableMapOf<String, Long>()
             val summary = mutableListOf<String>()
@@ -232,7 +235,7 @@ fun ImportSshConfigScreen(
                 hostDao.update(host.copy(proxyJumpHostId = jumpId))
             }
             importSummary = summary
-        }
+        }.invokeOnCompletion { if (importSummary == null) importing = false }
     }
 
     Column(modifier = modifier.fillMaxSize()) {
@@ -324,7 +327,7 @@ fun ImportSshConfigScreen(
                         }
                         Button(
                             onClick = ::performImport,
-                            enabled = entries.any { it.selected && it.isReady() }) {
+                            enabled = !importing && entries.any { it.selected && it.isReady() }) {
                             Text("Import selected (${entries.count { it.selected && it.isReady() }} ready)")
                         }
                     }

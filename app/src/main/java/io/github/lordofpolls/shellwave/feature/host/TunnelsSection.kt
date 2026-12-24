@@ -265,6 +265,8 @@ private fun TunnelEditor(
     }
     var autoStart by remember(existing?.id) { mutableStateOf(existing?.autoStart ?: false) }
 
+    var saved by remember(existing?.id) { mutableStateOf(false) }
+
     // DYNAMIC has no fixed destination, so it alone is saveable without target host/port.
     fun canSave(): Boolean =
         parseBindPortOrNull(bindPort, type) != null &&
@@ -364,8 +366,10 @@ private fun TunnelEditor(
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 TextButton(onClick = onCancel) { Text("Cancel") }
                 TextButton(
-                    enabled = canSave(),
+                    enabled = canSave() && !saved,
                     onClick = {
+                        if (saved) return@TextButton
+                        saved = true
                         onSave(
                             PortForwardEntity(
                                 id = existing?.id ?: 0,

@@ -492,13 +492,18 @@ fun AddEditHostScreen(
                             AuthKind.KEYBOARD_INTERACTIVE -> true
                         })
 
+    var saving by remember { mutableStateOf(false) }
+
     fun save() {
+        if (saving) return
         val portInt = parsePortOrNull(port) ?: return
         if (macAddress.isNotBlank() && parseMacAddress(macAddress) == null) {
             error = "\"$macAddress\" is not a MAC address - six hex pairs, like 3c:22:fb:01:02:03"
             return
         }
+        saving = true
         scope.launch {
+            var saved = false
             try {
                 val plan = planCredentialSave(
                     authKind = authKind,
@@ -595,9 +600,12 @@ fun AddEditHostScreen(
                         ),
                     )
                 }
+                saved = true
                 onDone()
             } catch (e: Exception) {
                 error = e.message ?: "Failed to save host"
+            } finally {
+                if (!saved) saving = false
             }
         }
     }
@@ -1198,7 +1206,7 @@ fun AddEditHostScreen(
 
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     TextButton(onClick = ::leave) { Text("Cancel") }
-                    Button(onClick = ::save, enabled = canSave()) { Text("Save") }
+                    Button(onClick = ::save, enabled = canSave() && !saving) { Text("Save") }
                 }
             }
         }

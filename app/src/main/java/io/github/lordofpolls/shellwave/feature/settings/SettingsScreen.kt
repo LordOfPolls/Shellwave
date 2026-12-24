@@ -26,6 +26,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -396,9 +397,11 @@ private fun ConfigImportRow(onImport: suspend (Uri) -> ConfigImportSummary) {
     val scope = rememberCoroutineScope()
     var confirming by rememberSaveable { mutableStateOf(false) }
     var outcome by rememberSaveable { mutableStateOf<List<String>>(emptyList()) }
+    var importing by remember { mutableStateOf(false) }
     val launcher =
         rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-            if (uri == null) return@rememberLauncherForActivityResult
+            if (uri == null || importing) return@rememberLauncherForActivityResult
+            importing = true
             outcome = emptyList()
             scope.launch {
                 outcome =
@@ -407,6 +410,7 @@ private fun ConfigImportRow(onImport: suspend (Uri) -> ConfigImportSummary) {
                             { it.lines() },
                             { listOf(it.message ?: "Could not read that file.") },
                         )
+                importing = false
             }
         }
 
@@ -414,7 +418,7 @@ private fun ConfigImportRow(onImport: suspend (Uri) -> ConfigImportSummary) {
         title = "Import configuration",
         description = "Reads a file written by Export. Hosts, tunnels, scripts and layouts are added " +
                 "to what you already have; app-wide settings are replaced. Nothing is deleted.",
-        onClick = { confirming = true },
+        onClick = { if (!importing) confirming = true },
     )
     outcome.forEach {
         Text(it, style = MaterialTheme.typography.bodySmall)
