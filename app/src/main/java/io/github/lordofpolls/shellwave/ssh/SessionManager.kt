@@ -221,8 +221,8 @@ constructor(
         @Volatile var refusalNoticed: Boolean = false,
         // Per attempt, unlike refusalNoticed: the marker must follow what this connection got.
         @Volatile var agentRefused: Boolean = false,
-        // A refused signature the user caused (declined, timed out): retrying would only re-prompt.
-        @Volatile var signRefusedByUser: Boolean = false,
+        // Retrying would only re-prompt, or hammer a server that will say no again.
+        @Volatile var noAutoRetry: Boolean = false,
         @Volatile var backoffJob: Job? = null,
         // Set fresh by attemptConnect() on every (re)connect. effectiveColorScheme is what
         // SessionSummary publishes and what this entry's emulator colours were last set to;
@@ -589,7 +589,7 @@ constructor(
         synchronized(entry) { entry.progress = null }
         entry.error = null
         entry.agentRefused = false
-        entry.signRefusedByUser = false
+        entry.noAutoRetry = false
         // A reconnect is a new connection, so its uptime starts over instead of counting through
         // the gap: see SessionSummary.connectedAtElapsedRealtime.
         entry.connectedAtElapsedRealtime = null
@@ -686,15 +686,14 @@ constructor(
                 if (entry.connectCounted.compareAndSet(false, true)) hostDao.countConnect(spec.hostId)
             }
         } catch (e: Exception) {
-            val refusal = e.signRefusal()
             val droppedKeys = !entry.connectedOnce && entry.agentKeys.isNotEmpty()
             if (droppedKeys) entry.agentKeys = emptyList()
             if (entry.generation.get() == myGeneration) {
-                entry.signRefusedByUser = refusal == SignRefusal.DECLINED || refusal == SignRefusal.TIMED_OUT
+                entry.noAutoRetry = needsUserAction(e)
                 // Auto-retries go straight back to RECONNECTING so the UI never shows the failure
-                // between two attempts. A refusal the user caused isn't retried, so it is FAILED.
+                // between two attempts. A failure that isn't retried is FAILED.
                 entry.status =
-                    if (autoRetry && !entry.signRefusedByUser) SessionStatus.RECONNECTING else SessionStatus.FAILED
+                    if (autoRetry && !entry.noAutoRetry) SessionStatus.RECONNECTING else SessionStatus.FAILED
                 entry.failure = connectFailureInfo(e, spec, entry.progress).let {
                     if (droppedKeys) it.copy(body = it.body + "\n$AGENT_OFF_FOR_TAB") else it
                 }
@@ -781,7 +780,7 @@ constructor(
             currentCoroutineContext().ensureActive()
             if (entry.status == SessionStatus.CONNECTED) return
             if (entries[entry.id] !== entry) return
-            if (entry.signRefusedByUser) return
+            if (entry.noAutoRetry) return
             delayMs = (delayMs * 2).coerceAtMost(RECONNECT_MAX_DELAY_MS)
         }
     }

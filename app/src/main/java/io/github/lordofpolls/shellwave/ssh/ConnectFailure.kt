@@ -1,11 +1,18 @@
 package io.github.lordofpolls.shellwave.ssh
 
+import net.schmizz.sshj.common.DisconnectReason
+import net.schmizz.sshj.common.SSHException
+import net.schmizz.sshj.connection.ConnectionException
 import net.schmizz.sshj.connection.channel.OpenFailException
+import net.schmizz.sshj.transport.TransportException
 import net.schmizz.sshj.userauth.UserAuthException
+import java.io.InterruptedIOException
 import java.net.ConnectException
 import java.net.NoRouteToHostException
+import java.net.SocketException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
+import java.util.concurrent.TimeoutException
 
 private const val SSHJ_EXHAUSTED_MESSAGE = "Exhausted available authentication methods"
 
@@ -89,6 +96,19 @@ internal fun classifyConnectFailure(e: Throwable, tunnelled: Boolean = false): F
         e is SocketTimeoutException -> FailureKind.TIMED_OUT
         else -> FailureKind.OTHER
     }
+
+/** Whether retrying would fail the same way until the user changes something or answers differently. */
+internal fun needsUserAction(e: Throwable): Boolean {
+    e.signRefusal()?.let { return it == SignRefusal.DECLINED || it == SignRefusal.TIMED_OUT }
+    val causes = generateSequence(e) { it.cause }.take(10).toList()
+    if (causes.any { (it as? SSHException)?.disconnectReason == DisconnectReason.HOST_KEY_NOT_VERIFIABLE }) return true
+    // sshj also wraps a transport that died mid-auth, its keyboard-interactive NPE included, in a UserAuthException.
+    return classifyConnectFailure(e) == FailureKind.AUTH &&
+        causes.none {
+            it is TransportException || it is ConnectionException || it is SocketException ||
+                it is InterruptedIOException || it is TimeoutException || it is NullPointerException
+        }
+}
 
 internal fun failureHeading(
     kind: FailureKind,

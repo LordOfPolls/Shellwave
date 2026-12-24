@@ -1,6 +1,8 @@
 package io.github.lordofpolls.shellwave.ssh
 
+import net.schmizz.sshj.common.DisconnectReason
 import net.schmizz.sshj.connection.channel.OpenFailException
+import net.schmizz.sshj.transport.TransportException
 import net.schmizz.sshj.userauth.UserAuthException
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -230,5 +232,22 @@ class ConnectFailureTest {
             "Could not reach the server - nothing accepted a connection on that host and port.",
             describeConnectFailure(android, password),
         )
+    }
+
+    @Test
+    fun needsUserAction_onlyForFailuresARetryCannotFix() {
+        fun exhausted(cause: Throwable) = UserAuthException("Exhausted available authentication methods", UserAuthException(cause))
+
+        assertTrue(needsUserAction(UserAuthException("Exhausted available authentication methods", UserAuthException("password auth failed"))))
+        assertTrue(needsUserAction(exhausted(java.io.IOException("could not decrypt key"))))
+        assertTrue(needsUserAction(TransportException(DisconnectReason.HOST_KEY_NOT_VERIFIABLE, "Could not verify")))
+
+        assertFalse(needsUserAction(exhausted(TransportException("Broken transport; encountered EOF"))))
+        assertFalse(needsUserAction(exhausted(java.net.SocketException("Connection reset"))))
+        assertFalse(needsUserAction(exhausted(java.util.concurrent.TimeoutException("Timeout expired"))))
+        assertFalse(needsUserAction(exhausted(NullPointerException())))
+        assertFalse(needsUserAction(SocketTimeoutException()))
+        assertFalse(needsUserAction(ConnectException("Connection refused")))
+        assertFalse(needsUserAction(UserAuthException("no", SignatureRefused(SignRefusal.NO_SCREEN))))
     }
 }

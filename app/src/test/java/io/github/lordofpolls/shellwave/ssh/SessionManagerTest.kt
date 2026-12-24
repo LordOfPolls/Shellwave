@@ -24,6 +24,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.runBlocking
+import net.schmizz.sshj.common.DisconnectReason
+import net.schmizz.sshj.transport.TransportException
 import net.schmizz.sshj.transport.verification.HostKeyVerifier
 import net.schmizz.sshj.userauth.UserAuthException
 import org.junit.Assert.assertEquals
@@ -757,6 +759,41 @@ class SessionManagerTest {
         assertEquals(FailureKind.SIGN_REFUSED, summaryOf(manager, id).failure?.kind)
         Thread.sleep(300)
         assertEquals(2, connections.size)
+    }
+
+    private fun backoffStopsOn(error: Throwable) {
+        val tempDir = createTempDir()
+        val manager = newManager(tempDir)
+        val connections = CopyOnWriteArrayList<FakeSshConnection>()
+        manager.connectionFactory = { _ ->
+            FakeSshConnection(CoroutineScope(SupervisorJob() + Dispatchers.Default), FakeContext(tempDir)).also {
+                connections += it
+                if (connections.size == 2) it.connectError = error
+                it.connectGate.complete(Unit)
+            }
+        }
+        val id = manager.openSession(spec())
+        manager.beginConnectIfNeeded(id, 80, 24, 8, 16)
+        waitUntil(message = "timed out waiting for CONNECTED") { summaryOf(manager, id).status == SessionStatus.CONNECTED }
+        handleDisconnected(manager, id, clean = false)
+        waitUntil(message = "timed out waiting for the backoff wait") { summaryOf(manager, id).nextRetryAtElapsedRealtime != null }
+        manager.reconnectNow(id)
+        waitUntil(message = "expected the loop to end FAILED") { summaryOf(manager, id).status == SessionStatus.FAILED }
+        assertTrue(summaryOf(manager, id).error != null)
+
+        manager.reconnectNow(id)
+        waitUntil(message = "timed out waiting for the manual retry") { summaryOf(manager, id).status == SessionStatus.CONNECTED }
+        assertEquals(3, connections.size)
+    }
+
+    @Test
+    fun rejectedCredentials_endTheBackoffAsFailed() {
+        backoffStopsOn(UserAuthException("Exhausted available authentication methods", UserAuthException("password auth failed")))
+    }
+
+    @Test
+    fun rejectedHostKey_endsTheBackoffAsFailed() {
+        backoffStopsOn(TransportException(DisconnectReason.HOST_KEY_NOT_VERIFIABLE, "Could not verify"))
     }
 
     /** `reconnectNow` on a DISCONNECTED or FAILED session replaces the connection and retries. */
