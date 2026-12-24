@@ -55,42 +55,35 @@ fun TerminalSettingsScreen(
     val hideKeyBarWithKeyboard by rememberPrefState { SessionLayoutPreferences.getHideKeyBarWithKeyboard(it) }
 
     var profile by remember { mutableStateOf(DEFAULT_TERMINAL_PROFILE) }
+    var profileLoaded by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
         terminalProfileDao.getDefault()?.let { profile = it }
+        profileLoaded = true
     }
 
-    // Insert on first edit, update the same row thereafter. Applied optimistically to local state.
+    // Applied optimistically to local state.
     fun save(updated: TerminalProfileEntity) {
         profile = updated
-        scope.launch {
-            if (updated.id == 0L) {
-                profile = updated.copy(id = terminalProfileDao.insert(updated))
-            } else {
-                terminalProfileDao.update(updated)
-            }
-        }
+        scope.launch { terminalProfileDao.upsertDefault(updated) }
     }
 
     var scheme by remember { mutableStateOf(DEFAULT_COLOR_SCHEME) }
+    var schemeLoaded by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
         colorSchemeDao.getDefault()?.let { scheme = it }
+        schemeLoaded = true
     }
 
     fun saveScheme(updated: ColorSchemeEntity) {
         scheme = updated
-        scope.launch {
-            if (updated.id == 0L) {
-                scheme = updated.copy(id = colorSchemeDao.insert(updated))
-            } else {
-                colorSchemeDao.update(updated)
-            }
-        }
+        scope.launch { colorSchemeDao.upsertDefault(updated) }
     }
 
     Column(modifier = modifier.fillMaxSize()) {
         BackTopBar(title = "Terminal", onBack = onBack)
 
-        Column(
+        // A font picked across a rotation arrives as soon as the fields compose, so not before the load.
+        if (profileLoaded && schemeLoaded) Column(
             modifier = Modifier
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())

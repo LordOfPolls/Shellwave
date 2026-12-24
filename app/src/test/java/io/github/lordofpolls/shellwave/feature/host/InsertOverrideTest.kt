@@ -4,6 +4,8 @@ import io.github.lordofpolls.shellwave.core.db.dao.ColorSchemeDao
 import io.github.lordofpolls.shellwave.core.db.dao.TerminalProfileDao
 import io.github.lordofpolls.shellwave.core.db.entities.ColorSchemeEntity
 import io.github.lordofpolls.shellwave.core.db.entities.TerminalProfileEntity
+import io.github.lordofpolls.shellwave.terminal.DEFAULT_COLOR_SCHEME
+import io.github.lordofpolls.shellwave.terminal.DEFAULT_TERMINAL_PROFILE
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -24,7 +26,9 @@ private class InMemoryProfileDao(val rows: MutableMap<Long, TerminalProfileEntit
         rows[id] = profile.copy(id = id)
         return id
     }
-    override suspend fun update(profile: TerminalProfileEntity) = TODO()
+    override suspend fun update(profile: TerminalProfileEntity) {
+        rows[profile.id] = profile
+    }
     override suspend fun delete(profile: TerminalProfileEntity) = TODO()
     override suspend fun hostIdsUsing(profileId: Long) = hosts.filterValues { it == profileId }.keys.toList()
     override suspend fun setHostProfile(hostId: Long, profileId: Long) {
@@ -45,7 +49,9 @@ private class InMemorySchemeDao(val rows: MutableMap<Long, ColorSchemeEntity> = 
         rows[id] = scheme.copy(id = id)
         return id
     }
-    override suspend fun update(scheme: ColorSchemeEntity) = TODO()
+    override suspend fun update(scheme: ColorSchemeEntity) {
+        rows[scheme.id] = scheme
+    }
     override suspend fun delete(scheme: ColorSchemeEntity) = TODO()
     override suspend fun hostIdsUsing(schemeId: Long) = hosts.filterValues { it == schemeId }.keys.toList()
     override suspend fun setHostScheme(hostId: Long, schemeId: Long) {
@@ -78,6 +84,19 @@ class InsertOverrideTest {
         dao.insertOverride()
         assertEquals(defaultId, dao.getDefault()?.id)
         assertEquals(3, dao.rows.size)
+    }
+
+    @Test
+    fun editsMadeBeforeTheDefaultHasAnIdShareOneRow() = runBlocking {
+        val profiles = InMemoryProfileDao()
+        profiles.upsertDefault(DEFAULT_TERMINAL_PROFILE.copy(fontSizeSp = 11f))
+        profiles.upsertDefault(DEFAULT_TERMINAL_PROFILE.copy(fontSizeSp = 12f))
+        assertEquals(12f, profiles.rows.values.single().fontSizeSp)
+
+        val schemes = InMemorySchemeDao()
+        schemes.upsertDefault(DEFAULT_COLOR_SCHEME.copy(background = 1))
+        schemes.upsertDefault(DEFAULT_COLOR_SCHEME.copy(background = 2))
+        assertEquals(2, schemes.rows.values.single().background)
     }
 
     @Test

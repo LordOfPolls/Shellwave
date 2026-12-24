@@ -33,6 +33,13 @@ interface TerminalProfileDao {
     @Delete
     suspend fun delete(profile: TerminalProfileEntity)
 
+    // Atomic, so two quick first edits can't each insert a "default".
+    @Transaction
+    suspend fun upsertDefault(profile: TerminalProfileEntity) {
+        val id = getDefault()?.id
+        if (id == null) insert(profile.copy(id = 0)) else update(profile.copy(id = id))
+    }
+
     // The default is just the lowest id, so it has to exist before any other row does.
     @Transaction
     suspend fun insertOverride(): TerminalProfileEntity {

@@ -33,6 +33,13 @@ interface ColorSchemeDao {
     @Delete
     suspend fun delete(scheme: ColorSchemeEntity)
 
+    // Atomic, so two quick first edits can't each insert a "default".
+    @Transaction
+    suspend fun upsertDefault(scheme: ColorSchemeEntity) {
+        val id = getDefault()?.id
+        if (id == null) insert(scheme.copy(id = 0)) else update(scheme.copy(id = id))
+    }
+
     // The default is just the lowest id, so it has to exist before any other row does.
     @Transaction
     suspend fun insertOverride(): ColorSchemeEntity {
