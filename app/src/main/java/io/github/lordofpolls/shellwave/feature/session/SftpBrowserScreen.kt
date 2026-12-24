@@ -68,6 +68,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import io.github.lordofpolls.shellwave.core.util.posixQuote
@@ -778,10 +780,8 @@ private fun SftpEntryRow(
         modifier = Modifier
             .fillMaxWidth()
             .combinedClickable(onClick = onClick, onLongClick = onLongClick)
-            .padding(horizontal = 12.dp, vertical = 8.dp)
-            .clearAndSetSemantics {
-                contentDescription = "${if (entry.isDirectory) "Folder" else "File"} ${entry.name}"
-            },
+            .semantics { if (selectionMode) this.selected = selected }
+            .padding(horizontal = 12.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -796,7 +796,12 @@ private fun SftpEntryRow(
                 contentDescription = null,
             )
         }
-        Column(modifier = Modifier.weight(1f)) {
+        // Cleared here, not on the Row, which would take the options button out of TalkBack's reach.
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .clearAndSetSemantics { contentDescription = entryDescription(entry) },
+        ) {
             MachineText(entry.name, maxLines = 1, style = MaterialTheme.typography.bodyMedium)
             entryDetail(entry)?.let {
                 MachineText(it, maxLines = 1, style = MaterialTheme.typography.bodySmall)
@@ -879,6 +884,10 @@ internal fun entryDetail(entry: RemoteEntry): String? {
         }
     return listOfNotNull(sizePart, timePart).joinToString(" · ").ifBlank { null }
 }
+
+internal fun entryDescription(entry: RemoteEntry): String =
+    listOfNotNull("${if (entry.isDirectory) "Folder" else "File"} ${entry.name}", entryDetail(entry))
+        .joinToString(", ")
 
 internal fun historyAfterNavigate(history: List<String>, current: String, to: String): List<String> =
     if (to == current) history else history + current

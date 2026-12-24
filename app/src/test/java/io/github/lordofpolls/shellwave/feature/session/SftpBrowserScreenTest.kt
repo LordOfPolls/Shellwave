@@ -16,6 +16,12 @@ import java.util.Date
 class SftpBrowserScreenTest {
 
     @Test
+    fun `a row's spoken description includes its size and date`() {
+        val file = RemoteEntry(name = "a.log", path = "/a.log", isDirectory = false, size = 2048, mtime = 0)
+        assertEquals("File a.log, ${entryDetail(file)}", entryDescription(file))
+    }
+
+    @Test
     fun `a directory never shows a size, even if one were somehow set`() {
         val dir = RemoteEntry("logs", "/var/logs", isDirectory = true, size = 4096L)
         assertNull(entryDetail(dir))
