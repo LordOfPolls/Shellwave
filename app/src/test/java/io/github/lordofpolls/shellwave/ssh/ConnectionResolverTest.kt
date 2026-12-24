@@ -22,7 +22,6 @@ private class FakeHostDao(private val hosts: Map<Long, HostEntity>) : HostDao {
     override suspend fun update(host: HostEntity) = TODO()
     override suspend fun delete(host: HostEntity) = TODO()
     override suspend fun getProxyJumpDependents(hostId: Long): List<HostEntity> = TODO()
-    override suspend fun countOtherHostsUsingCredential(credentialId: Long, excludeHostId: Long): Int = TODO()
     override suspend fun countHostsUsingCredential(credentialId: Long): Int = TODO()
     override suspend fun deleteUnusedTerminalProfile(id: Long) = TODO()
     override suspend fun deleteUnusedColorScheme(id: Long) = TODO()

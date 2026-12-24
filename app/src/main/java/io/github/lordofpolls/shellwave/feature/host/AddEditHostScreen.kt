@@ -122,10 +122,9 @@ private enum class OverrideEditor(val title: String) {
 }
 
 /**
- * Add or edit a host. Editing seals a fresh credential and repoints the host at it; the previous
- * credential row is left orphaned rather than chased down and deleted. [AuthKind.STORED_KEY] is the
- * exception: it points the host at a key from the Keys screen and seals nothing, and switching away
- * from it never touches that row.
+ * Add or edit a host. Editing seals a fresh credential and repoints the host at it; [saveHost]
+ * deletes the previous one if nothing else uses it and it isn't a key. [AuthKind.STORED_KEY] points
+ * the host at a key from the Keys screen and seals nothing.
  *
  * [originalAuthKind] seeds the radio selection from the stored CredentialType. Without it the
  * screen always opened on `AuthKind.PASSWORD`, which left Save disabled for any non-password host
@@ -579,6 +578,8 @@ fun AddEditHostScreen(
                     hostDao = hostDao,
                     terminalProfileDao = terminalProfileDao,
                     colorSchemeDao = colorSchemeDao,
+                    credentialDao = credentialDao,
+                    newCredential = plan.credential == CredentialChoice.SealNew,
                 )
                 saved = true
                 onDone()
@@ -1202,6 +1203,7 @@ fun AddEditHostScreen(
                             host = existing,
                             credentialVault = credentialVault,
                             hostDao = hostDao,
+                            credentialDao = credentialDao,
                             keyEnrolment = keyEnrolment,
                             activity = activity
                         )

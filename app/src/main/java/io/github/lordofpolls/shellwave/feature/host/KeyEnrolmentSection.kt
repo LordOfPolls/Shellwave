@@ -16,6 +16,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.unit.dp
 import androidx.fragment.app.FragmentActivity
 import io.github.lordofpolls.shellwave.core.crypto.CredentialVault
+import io.github.lordofpolls.shellwave.core.db.dao.CredentialDao
 import io.github.lordofpolls.shellwave.core.db.dao.HostDao
 import io.github.lordofpolls.shellwave.core.db.entities.HostEntity
 import io.github.lordofpolls.shellwave.feature.settings.SettingsSwitch
@@ -49,6 +50,7 @@ fun KeyEnrolmentSection(
     host: HostEntity,
     credentialVault: CredentialVault,
     hostDao: HostDao,
+    credentialDao: CredentialDao,
     keyEnrolment: KeyEnrolment,
     activity: FragmentActivity,
 ) {
@@ -159,7 +161,7 @@ fun KeyEnrolmentSection(
                         busy = true
                         scope.launch {
                             try {
-                                hostDao.update(host.copy(credentialId = keyId))
+                                switchHostCredential(host.id, keyId, hostDao, credentialDao)
                                 switched = true
                                 result = "Key installed and this host now signs in with it."
                                 failed = false

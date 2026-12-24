@@ -37,14 +37,6 @@ interface HostDao {
     suspend fun getProxyJumpDependents(hostId: Long): List<HostEntity>
 
     /**
-     * A host's credential is normally its own private row, but `~/.ssh/config` import can attach an
-     * existing one to a new host. Deleting a host must only delete its credential when this returns 0,
-     * or it pulls the key out from under whichever other host still points at it.
-     */
-    @Query("SELECT COUNT(*) FROM hosts WHERE credentialId = :credentialId AND id != :excludeHostId")
-    suspend fun countOtherHostsUsingCredential(credentialId: Long, excludeHostId: Long): Int
-
-    /**
      * The authoritative in-use check for deleting a credential. An observed `observeAll()` list
      * starts empty and so answers "unused" for the first frames after the Keys screen is composed;
      * `credentialId` is a RESTRICT foreign key, so acting on that answer hits a raw

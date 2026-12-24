@@ -29,8 +29,6 @@ private class FakeHostDao(
         hosts.remove(host.id)
     }
     override suspend fun getProxyJumpDependents(hostId: Long): List<HostEntity> = dependents
-    override suspend fun countOtherHostsUsingCredential(credentialId: Long, excludeHostId: Long): Int =
-        hosts.values.count { it.credentialId == credentialId && it.id != excludeHostId }
     override suspend fun countHostsUsingCredential(credentialId: Long): Int =
         hosts.values.count { it.credentialId == credentialId }
     override suspend fun deleteUnusedTerminalProfile(id: Long) = TODO()

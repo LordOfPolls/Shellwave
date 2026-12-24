@@ -16,7 +16,7 @@ import org.junit.runner.RunWith
 
 /**
  * Covers the delete-a-host feature added to close "there is no way to delete a host": the
- * getProxyJumpDependents and countOtherHostsUsingCredential queries the MainActivity delete flow
+ * getProxyJumpDependents and countHostsUsingCredential queries the MainActivity delete flow
  * relies on, plus the FK behaviours (`port_forwards` CASCADE, `scripts.targetHostId` SET_NULL,
  * `hosts.proxyJumpHostId` RESTRICT) they exist alongside; see hostDeleteBlockReason's doc for why
  * RESTRICT is pre-checked and not caught.
@@ -112,23 +112,14 @@ class HostDaoDeleteTest {
         }
 
     @Test
-    fun countOtherHostsUsingCredential_zeroWhenCredentialIsNotShared() =
-        runBlocking {
-            val credentialId = insertCredential()
-            val hostId = insertHost(credentialId)
-
-            assertEquals(0, db.hostDao().countOtherHostsUsingCredential(credentialId, hostId))
-        }
-
-    @Test
-    fun countOtherHostsUsingCredential_countsOtherHostsSharingTheSameCredential() =
+    fun countHostsUsingCredential_countsEveryHostSharingIt() =
         runBlocking {
             // Mirrors ~/.ssh/config import attaching one existing credential to two hosts.
             val credentialId = insertCredential()
-            val firstHostId = insertHost(credentialId)
+            insertHost(credentialId)
             insertHost(credentialId)
 
-            assertEquals(1, db.hostDao().countOtherHostsUsingCredential(credentialId, firstHostId))
+            assertEquals(2, db.hostDao().countHostsUsingCredential(credentialId))
         }
 
     @Test
@@ -139,7 +130,7 @@ class HostDaoDeleteTest {
             val host = db.hostDao().getById(hostId)!!
 
             db.hostDao().delete(host)
-            if (db.hostDao().countOtherHostsUsingCredential(credentialId, hostId) == 0) {
+            if (db.hostDao().countHostsUsingCredential(credentialId) == 0) {
                 db.credentialDao().getById(credentialId)?.let { db.credentialDao().delete(it) }
             }
 
@@ -156,7 +147,7 @@ class HostDaoDeleteTest {
             val first = db.hostDao().getById(firstHostId)!!
 
             db.hostDao().delete(first)
-            if (db.hostDao().countOtherHostsUsingCredential(credentialId, firstHostId) == 0) {
+            if (db.hostDao().countHostsUsingCredential(credentialId) == 0) {
                 db.credentialDao().getById(credentialId)?.let { db.credentialDao().delete(it) }
             }
 

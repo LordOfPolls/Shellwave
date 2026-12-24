@@ -61,7 +61,6 @@ fun TerminalSettingsScreen(
         profileLoaded = true
     }
 
-    // Applied optimistically to local state.
     fun save(updated: TerminalProfileEntity) {
         profile = updated
         scope.launch { terminalProfileDao.upsertDefault(updated) }

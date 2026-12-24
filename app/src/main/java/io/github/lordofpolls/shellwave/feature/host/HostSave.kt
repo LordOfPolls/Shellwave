@@ -1,15 +1,17 @@
 package io.github.lordofpolls.shellwave.feature.host
 
 import io.github.lordofpolls.shellwave.core.db.dao.ColorSchemeDao
+import io.github.lordofpolls.shellwave.core.db.dao.CredentialDao
 import io.github.lordofpolls.shellwave.core.db.dao.HostDao
 import io.github.lordofpolls.shellwave.core.db.dao.TerminalProfileDao
 import io.github.lordofpolls.shellwave.core.db.entities.ColorSchemeEntity
 import io.github.lordofpolls.shellwave.core.db.entities.HostEntity
 import io.github.lordofpolls.shellwave.core.db.entities.TerminalProfileEntity
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 
 /**
- * Writes the host and its override rows together. A null [profile] or [scheme] means no override;
- * id 0 means one that isn't stored yet. [host]'s own override ids are ignored.
+ * A null [profile] or [scheme] means no override; id 0 means one that isn't stored yet. [host]'s own override ids are ignored.
  */
 internal suspend fun saveHost(
     host: HostEntity,
@@ -18,25 +20,54 @@ internal suspend fun saveHost(
     hostDao: HostDao,
     terminalProfileDao: TerminalProfileDao,
     colorSchemeDao: ColorSchemeDao,
-) = hostDao.inTransaction {
-    val previous = if (host.id == 0L) null else hostDao.getById(host.id)
-    val profileId =
-        profile?.let {
-            val id = if (it.id == 0L) terminalProfileDao.insertOverride().id else it.id
-            terminalProfileDao.update(it.copy(id = id))
-            id
-        }
-    val schemeId =
-        scheme?.let {
-            val id = if (it.id == 0L) colorSchemeDao.insertOverride().id else it.id
-            colorSchemeDao.update(it.copy(id = id))
-            id
-        }
-    val saved = host.copy(terminalProfileId = profileId, colorSchemeId = schemeId)
-    if (host.id == 0L) hostDao.insert(saved) else hostDao.update(saved)
+    credentialDao: CredentialDao,
+    /** [host]'s credential was sealed for this save, so a failed save must not leave it behind. */
+    newCredential: Boolean = false,
+) = try {
+    hostDao.inTransaction {
+        val previous = if (host.id == 0L) null else hostDao.getById(host.id)
+        val profileId =
+            profile?.let {
+                val id = if (it.id == 0L) terminalProfileDao.insertOverride().id else it.id
+                terminalProfileDao.update(it.copy(id = id))
+                id
+            }
+        val schemeId =
+            scheme?.let {
+                val id = if (it.id == 0L) colorSchemeDao.insertOverride().id else it.id
+                colorSchemeDao.update(it.copy(id = id))
+                id
+            }
+        val saved = host.copy(terminalProfileId = profileId, colorSchemeId = schemeId)
+        if (host.id == 0L) hostDao.insert(saved) else hostDao.update(saved)
 
-    previous?.terminalProfileId?.takeIf { it != profileId }?.let { hostDao.deleteUnusedTerminalProfile(it) }
-    previous?.colorSchemeId?.takeIf { it != schemeId }?.let { hostDao.deleteUnusedColorScheme(it) }
+        previous?.terminalProfileId?.takeIf { it != profileId }?.let { hostDao.deleteUnusedTerminalProfile(it) }
+        previous?.colorSchemeId?.takeIf { it != schemeId }?.let { hostDao.deleteUnusedColorScheme(it) }
+        previous?.credentialId?.takeIf { it != saved.credentialId }?.let {
+            deleteUnusedCredential(it, hostDao, credentialDao)
+        }
+    }
+} catch (e: Throwable) {
+    if (newCredential) {
+        withContext(NonCancellable) {
+            runCatching { deleteUnusedCredential(host.credentialId, hostDao, credentialDao) }
+        }
+    }
+    throw e
+}
+
+/** Reads the row afresh, so a stale snapshot can't undo changes made since it was taken. */
+internal suspend fun switchHostCredential(
+    hostId: Long,
+    credentialId: Long,
+    hostDao: HostDao,
+    credentialDao: CredentialDao,
+) = hostDao.inTransaction {
+    val current = hostDao.getById(hostId) ?: error("This host was deleted")
+    hostDao.update(current.copy(credentialId = credentialId))
+    if (current.credentialId != credentialId) {
+        deleteUnusedCredential(current.credentialId, hostDao, credentialDao)
+    }
 }
 
 // Unsaved override edits have to survive recreation, and Room entities can't go in a Bundle.

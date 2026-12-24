@@ -192,9 +192,8 @@ internal fun TerminalProfileFields(
 
 /**
  * [onChange] receives a ready-to-persist `ColorSchemeEntity` for every edit. A built-in pick keeps
- * [scheme]'s own `id`, so the caller updates the same row rather than inserting a new one, and any
- * individual colour edit forks away from whichever built-in it started as. The "insert on first
- * edit, update thereafter" bookkeeping stays in the caller.
+ * [scheme]'s own `id`, so a host override stays the same row, and any individual colour edit forks
+ * away from whichever built-in it started as.
  */
 @Composable
 internal fun ColorSchemeFields(scheme: ColorSchemeEntity, onChange: (ColorSchemeEntity) -> Unit) {

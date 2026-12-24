@@ -107,8 +107,6 @@ private class EmptyHostDao : HostDao {
     override suspend fun update(host: HostEntity) = TODO("not used")
     override suspend fun delete(host: HostEntity) = TODO("not used")
     override suspend fun getProxyJumpDependents(hostId: Long): List<HostEntity> = TODO("not used")
-    override suspend fun countOtherHostsUsingCredential(credentialId: Long, excludeHostId: Long): Int =
-        TODO("not used")
 
     override suspend fun countHostsUsingCredential(credentialId: Long): Int = TODO("not used")
 

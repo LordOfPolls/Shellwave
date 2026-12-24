@@ -13,6 +13,7 @@ internal class InMemoryHostDao(
 ) : HostDao {
     val rows = seeded.associateBy { it.id }.toMutableMap()
     private var nextId = 100L
+    var failWrites = false
 
     override fun observeAll(): Flow<List<HostEntity>> = TODO()
     override fun observeRecents(limit: Int): Flow<List<HostEntity>> = TODO()
@@ -23,14 +24,13 @@ internal class InMemoryHostDao(
         return id
     }
     override suspend fun update(host: HostEntity) {
+        check(!failWrites) { "disk full" }
         rows[host.id] = host
     }
     override suspend fun delete(host: HostEntity) {
         rows.remove(host.id)
     }
     override suspend fun getProxyJumpDependents(hostId: Long) = rows.values.filter { it.proxyJumpHostId == hostId }
-    override suspend fun countOtherHostsUsingCredential(credentialId: Long, excludeHostId: Long) =
-        rows.values.count { it.credentialId == credentialId && it.id != excludeHostId }
     override suspend fun countHostsUsingCredential(credentialId: Long) =
         rows.values.count { it.credentialId == credentialId }
     override suspend fun deleteUnusedTerminalProfile(id: Long) {
