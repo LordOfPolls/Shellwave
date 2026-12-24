@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
@@ -31,6 +32,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
@@ -39,8 +41,8 @@ import io.github.lordofpolls.shellwave.core.crypto.CredentialVault
 import io.github.lordofpolls.shellwave.core.db.dao.CredentialDao
 import io.github.lordofpolls.shellwave.core.db.dao.HostDao
 import io.github.lordofpolls.shellwave.core.db.entities.CredentialEntity
-import io.github.lordofpolls.shellwave.core.db.entities.credentialLabel
 import io.github.lordofpolls.shellwave.core.db.entities.HostEntity
+import io.github.lordofpolls.shellwave.core.db.entities.credentialLabel
 import io.github.lordofpolls.shellwave.ssh.ParsedSshConfig
 import io.github.lordofpolls.shellwave.ssh.ParsedSshHost
 import io.github.lordofpolls.shellwave.ssh.parseSshConfig
@@ -384,8 +386,13 @@ private fun ImportEntryCard(
             modifier = Modifier.padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Checkbox(checked = state.selected, onCheckedChange = { state.selected = it })
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .toggleable(value = state.selected, role = Role.Checkbox, onValueChange = { state.selected = it }),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Checkbox(checked = state.selected, onCheckedChange = null)
                 Column {
                     Text(state.parsed.alias, style = MaterialTheme.typography.titleSmall)
                     if (state.alreadyImported) {
@@ -530,6 +537,7 @@ private fun ImportEntryCard(
                         },
                         label = { Text("Passphrase (if encrypted)") },
                         visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                         modifier = Modifier.fillMaxWidth(),
                     )
                     Button(

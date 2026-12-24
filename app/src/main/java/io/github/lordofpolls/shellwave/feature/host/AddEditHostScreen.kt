@@ -886,6 +886,7 @@ fun AddEditHostScreen(
                             onValueChange = { importedPassphrase = it },
                             label = { Text("Passphrase (if encrypted)") },
                             visualTransformation = PasswordVisualTransformation(),
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .semantics { contentType = ContentType.Password },

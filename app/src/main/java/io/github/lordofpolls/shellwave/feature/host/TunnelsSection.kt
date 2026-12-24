@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
@@ -22,6 +23,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import io.github.lordofpolls.shellwave.core.db.dao.PortForwardDao
@@ -324,9 +326,8 @@ private fun TunnelEditor(
                 modifier = Modifier.fillMaxWidth(),
             )
             if (bindsLocally) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Checkbox(checked = exposeToNetwork, onCheckedChange = { exposeToNetwork = it })
-                    Text("Allow other devices on this network to use it (binds 0.0.0.0)")
+                CheckboxRow("Allow other devices on this network to use it (binds 0.0.0.0)", exposeToNetwork) {
+                    exposeToNetwork = it
                 }
                 if (exposeToNetwork) {
                     Text(
@@ -358,10 +359,7 @@ private fun TunnelEditor(
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Checkbox(checked = autoStart, onCheckedChange = { autoStart = it })
-                Text("Start automatically when this host connects")
-            }
+            CheckboxRow("Start automatically when this host connects", autoStart) { autoStart = it }
 
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 TextButton(onClick = onCancel) { Text("Cancel") }
@@ -384,5 +382,18 @@ private fun TunnelEditor(
                 ) { Text("Save") }
             }
         }
+    }
+}
+
+@Composable
+private fun CheckboxRow(label: String, checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .toggleable(value = checked, role = Role.Checkbox, onValueChange = onCheckedChange),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Checkbox(checked = checked, onCheckedChange = null)
+        Text(label)
     }
 }
