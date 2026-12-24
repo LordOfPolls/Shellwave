@@ -608,10 +608,7 @@ constructor(
             entry.id,
             entry.label
         )
-        // Re-labelled on every attempt (including reconnects), since cancel() below clears it - see
-        // KeyboardInteractiveGate.label's doc.
         val prompts = promptProviders(spec.authMethod, spec.proxyHops, entry.label)
-        prompts.forEach { (provider, label) -> keyboardInteractiveGate.label(provider, label) }
         // Per-host overrides, read fresh on every attempt rather than cached: an override edited
         // while this session was disconnected should be honoured by its next connection. Falls back
         // host override -> app-wide default -> code default, and a deleted override row falls back
@@ -636,6 +633,9 @@ constructor(
         // that live override lands.
         applyColorSchemeAsDefault(scheme)
         try {
+            // Re-labelled on every attempt (including reconnects), since cancel() below clears it - see
+            // KeyboardInteractiveGate.label's doc.
+            prompts.forEach { (provider, label) -> keyboardInteractiveGate.label(provider, label) }
             entry.connection.connect(
                 spec.hostname,
                 spec.port,
@@ -691,7 +691,12 @@ constructor(
             if (droppedKeys) entry.agentKeys = emptyList()
             synchronized(entry) {
                 if (entry.generation.get() == myGeneration) {
-                    entry.noAutoRetry = needsUserAction(e)
+                    // A server that gave up while the prompt was open fails like a dropped network.
+                    val cancelled = prompts.any { (provider, _) -> keyboardInteractiveGate.userCancelled(provider) }
+                    entry.noAutoRetry = cancelled || needsUserAction(e)
+                    if (autoRetry && entry.noAutoRetry) {
+                        sessionAlerts.stopped(entry.id, entry.label, stopReason(e, cancelled))
+                    }
                     // Auto-retries go straight back to RECONNECTING so the UI never shows the failure
                     // between two attempts. A failure that isn't retried is FAILED.
                     entry.status =
@@ -740,6 +745,7 @@ constructor(
         // the now-dead ssh transport, so nothing else would close it in the meantime.
         entry.connection.stopAllForwards()
         synchronized(entry) {
+            if (entries[id] !== entry) return // closed meanwhile: an alert now would outlive the tab
             entry.generation.incrementAndGet() // invalidate any attemptConnect() still unwinding for this connection - see its comment
             entry.tunnels = emptyMap()
             // Not connected any more, so there is no uptime to show: see SessionSummary

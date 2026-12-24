@@ -18,12 +18,14 @@ import io.github.lordofpolls.shellwave.core.db.entities.PortForwardEntity
 import io.github.lordofpolls.shellwave.core.db.entities.TerminalProfileEntity
 import io.github.lordofpolls.shellwave.core.prefs.FakeSharedPreferences
 import io.github.lordofpolls.shellwave.service.SessionAlerts
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import net.schmizz.sshj.common.DisconnectReason
 import net.schmizz.sshj.transport.TransportException
 import net.schmizz.sshj.transport.verification.HostKeyVerifier
@@ -64,11 +66,22 @@ private class FakeContext(private val tempDir: File) : ContextWrapper(null) {
 private class NoopSessionAlerts(
     context: Context,
     val notices: MutableList<String> = mutableListOf(),
+    val events: MutableList<String> = mutableListOf(),
 ) : SessionAlerts(context) {
-    override fun dropped(sessionId: Long, label: String) = Unit
+    override fun dropped(sessionId: Long, label: String) {
+        events += "dropped"
+    }
+    override fun stopped(sessionId: Long, label: String, reason: String) {
+        events += "stopped: $reason"
+    }
     var onReconnected: () -> Unit = {}
-    override fun reconnected(sessionId: Long, label: String) = onReconnected()
-    override fun forget(sessionId: Long) = Unit
+    override fun reconnected(sessionId: Long, label: String) {
+        events += "reconnected"
+        onReconnected()
+    }
+    override fun forget(sessionId: Long) {
+        events += "forget"
+    }
     override fun notice(sessionId: Long, label: String, message: String) {
         notices += message
     }
@@ -112,9 +125,12 @@ private class EmptyHostDao : HostDao {
     override suspend fun setPosition(id: Long, position: Int) = TODO()
 }
 
-private class FakeTerminalProfileDao : TerminalProfileDao {
+private class FakeTerminalProfileDao(private val onGetDefault: () -> Unit = {}) : TerminalProfileDao {
     override suspend fun getAll(): List<TerminalProfileEntity> = TODO("not used")
-    override suspend fun getDefault(): TerminalProfileEntity? = null // falls back to DEFAULT_TERMINAL_PROFILE
+    override suspend fun getDefault(): TerminalProfileEntity? {
+        onGetDefault()
+        return null // falls back to DEFAULT_TERMINAL_PROFILE
+    }
     override fun observeDefault(): Flow<TerminalProfileEntity?> = TODO("not used")
     override suspend fun getById(id: Long): TerminalProfileEntity? = TODO("not used")
     override suspend fun insert(profile: TerminalProfileEntity): Long = TODO("not used")
@@ -221,7 +237,11 @@ private class FakeSshConnection(
         disconnectCalls++
     }
 
+    @Volatile
+    var onStopAllForwards: () -> Unit = {}
+
     override fun stopAllForwards() {
+        onStopAllForwards()
         stopAllForwardsCalls++
     }
 }
@@ -229,23 +249,26 @@ private class FakeSshConnection(
 class SessionManagerTest {
 
     private val notices = CopyOnWriteArrayList<String>()
+    private val alerts = CopyOnWriteArrayList<String>()
 
     private fun newManager(
         tempDir: File,
         hostDao: EmptyHostDao = EmptyHostDao(),
         onReconnected: () -> Unit = {},
         portForwardDao: FakePortForwardDao = FakePortForwardDao(),
+        gate: KeyboardInteractiveGate = KeyboardInteractiveGate(),
+        terminalProfileDao: TerminalProfileDao = FakeTerminalProfileDao(),
     ): SessionManager {
         val context = FakeContext(tempDir)
         return SessionManager(
             context,
             hostDao,
-            FakeTerminalProfileDao(),
+            terminalProfileDao,
             FakeColorSchemeDao(),
             portForwardDao,
             HostVerificationGate(),
-            KeyboardInteractiveGate(),
-            NoopSessionAlerts(context, notices).also { it.onReconnected = onReconnected },
+            gate,
+            NoopSessionAlerts(context, notices, alerts).also { it.onReconnected = onReconnected },
         )
     }
 
@@ -538,6 +561,17 @@ class SessionManagerTest {
         assertEquals("Android doesn't allow apps to use ports below 1024", describeForwardFailure(denied, 80))
         assertEquals("Port already in use", describeForwardFailure(denied, 8080))
         assertEquals("Port already in use", describeForwardFailure(java.net.BindException("bind failed: EADDRINUSE"), 80))
+    }
+
+    @Test
+    fun tabClosedWhileADropIsBeingHandled_postsNoAlert() {
+        val live = openForwarding(emptyList())
+        live.connection.onStopAllForwards = { live.manager.closeSession(live.id) }
+        alerts.clear()
+
+        handleDisconnected(live.manager, live.id, clean = false)
+
+        assertEquals(listOf("forget"), alerts.toList())
     }
 
     /** `reconnectNow` must not touch a session that's mid-connect or already connected. */
@@ -855,11 +889,12 @@ class SessionManagerTest {
         manager.reconnectNow(id)
         waitUntil(message = "timed out waiting for FAILED") { summaryOf(manager, id).status == SessionStatus.FAILED }
         assertEquals(FailureKind.SIGN_REFUSED, summaryOf(manager, id).failure?.kind)
+        assertEquals("stopped: You refused the signature.", alerts.last())
         Thread.sleep(300)
         assertEquals(2, connections.size)
     }
 
-    private fun backoffStopsOn(error: Throwable) {
+    private fun backoffStopsOn(error: Throwable, reason: String) {
         val tempDir = createTempDir()
         val manager = newManager(tempDir)
         val connections = CopyOnWriteArrayList<FakeSshConnection>()
@@ -878,20 +913,69 @@ class SessionManagerTest {
         manager.reconnectNow(id)
         waitUntil(message = "expected the loop to end FAILED") { summaryOf(manager, id).status == SessionStatus.FAILED }
         assertTrue(summaryOf(manager, id).error != null)
+        assertEquals("stopped: $reason", alerts.last())
 
         manager.reconnectNow(id)
         waitUntil(message = "timed out waiting for the manual retry") { summaryOf(manager, id).status == SessionStatus.CONNECTED }
         assertEquals(3, connections.size)
+        waitUntil(message = "the stopped notification was never replaced") { alerts.last() == "reconnected" }
+        manager.closeSession(id)
+        assertEquals("forget", alerts.last())
     }
 
     @Test
     fun rejectedCredentials_endTheBackoffAsFailed() {
-        backoffStopsOn(UserAuthException("Exhausted available authentication methods", UserAuthException("password auth failed")))
+        backoffStopsOn(UserAuthException("Exhausted available authentication methods", UserAuthException("password auth failed")), "Sign-in failed.")
     }
 
     @Test
     fun rejectedHostKey_endsTheBackoffAsFailed() {
-        backoffStopsOn(TransportException(DisconnectReason.HOST_KEY_NOT_VERIFIABLE, "Could not verify"))
+        backoffStopsOn(TransportException(DisconnectReason.HOST_KEY_NOT_VERIFIABLE, "server says: hunter2"), "The server's host key wasn't accepted.")
+    }
+
+    /** A retry raises a 2FA prompt, [answer] deals with it, and the transport then turns out to be dead. */
+    private fun retryThatLosesItsTransport(answer: (KeyboardInteractivePrompt) -> Unit): Pair<SessionManager, Long> {
+        val tempDir = createTempDir()
+        val gate = KeyboardInteractiveGate()
+        val provider = gate.newProvider()
+        val manager = newManager(tempDir, gate = gate)
+        val connections = CopyOnWriteArrayList<FakeSshConnection>()
+        manager.connectionFactory = { _ ->
+            FakeSshConnection(CoroutineScope(SupervisorJob() + Dispatchers.Default), FakeContext(tempDir)).also {
+                connections += it
+                if (connections.size == 1) it.connectGate.complete(Unit)
+            }
+        }
+        val id = manager.openSession(spec().copy(authMethod = AuthMethod.KeyboardInteractive(provider)))
+        manager.beginConnectIfNeeded(id, 80, 24, 8, 16)
+        waitUntil(message = "timed out waiting for CONNECTED") { summaryOf(manager, id).status == SessionStatus.CONNECTED }
+        handleDisconnected(manager, id, clean = false)
+        waitUntil(message = "timed out waiting for the backoff wait") { summaryOf(manager, id).nextRetryAtElapsedRealtime != null }
+        manager.reconnectNow(id)
+        awaitDial(connections, 1)
+
+        val prompting = promptFrom(gate, provider)
+        answer(gate.pending.value.values.single())
+        connections[1].connectError = UserAuthException("Exhausted", TransportException("Broken transport; encountered EOF"))
+        connections[1].connectGate.complete(Unit)
+        waitUntil(message = "timed out waiting for the failure") { summaryOf(manager, id).failure != null }
+        prompting.join(5_000)
+        return manager to id
+    }
+
+    @Test
+    fun cancelledPrompt_endsTheBackoffEvenWhenTheTransportDiedMeanwhile() {
+        val (manager, id) = retryThatLosesItsTransport { it.respond("") }
+        assertEquals(SessionStatus.FAILED, summaryOf(manager, id).status)
+    }
+
+    @Test
+    fun answeredOrAbandonedPrompt_keepsRetryingAfterATransportFailure() {
+        for (answer in listOf<(KeyboardInteractivePrompt) -> Unit>({ it.respond("123456") }, {})) {
+            val (manager, id) = retryThatLosesItsTransport(answer)
+            assertEquals(SessionStatus.RECONNECTING, summaryOf(manager, id).status)
+            manager.closeSession(id)
+        }
     }
 
     /** `reconnectNow` on a DISCONNECTED or FAILED session replaces the connection and retries. */
@@ -1089,6 +1173,30 @@ class SessionManagerTest {
             after.join(5_000)
             label.isEmpty()
         }
+    }
+
+    @Test
+    fun attemptCancelledBeforeDialling_leavesNoPromptLabelBehind() {
+        val gate = KeyboardInteractiveGate()
+        val provider = gate.newProvider()
+        val reached = CompletableDeferred<Unit>()
+        val profiles = FakeTerminalProfileDao {
+            reached.complete(Unit)
+            throw CancellationException()
+        }
+        val tempDir = createTempDir()
+        val manager = newManager(tempDir, gate = gate, terminalProfileDao = profiles)
+        manager.connectionFactory = { _ ->
+            FakeSshConnection(CoroutineScope(SupervisorJob() + Dispatchers.Default), FakeContext(tempDir))
+        }
+        val id = manager.openSession(spec().copy(authMethod = AuthMethod.KeyboardInteractive(provider)))
+        manager.beginConnectIfNeeded(id, 80, 24, 8, 16)
+        runBlocking { withTimeout(5_000) { reached.await() } }
+
+        val prompting = promptFrom(gate, provider)
+        assertEquals("", gate.pending.value.values.single().sessionLabel)
+        gate.pending.value.values.single().respond("x")
+        prompting.join(5_000)
     }
 
     @Test

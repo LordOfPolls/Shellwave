@@ -242,6 +242,11 @@ class ConnectFailureTest {
         assertTrue(needsUserAction(exhausted(java.io.IOException("could not decrypt key"))))
         assertTrue(needsUserAction(TransportException(DisconnectReason.HOST_KEY_NOT_VERIFIABLE, "Could not verify")))
 
+        // OpenSSH sends MaxAuthTries as a PROTOCOL_ERROR disconnect, told apart only by its message.
+        assertTrue(needsUserAction(exhausted(TransportException(DisconnectReason.PROTOCOL_ERROR, "Too many authentication failures"))))
+        assertTrue(needsUserAction(TransportException(DisconnectReason.NO_MORE_AUTH_METHODS_AVAILABLE, "no more")))
+
+        assertFalse(needsUserAction(TransportException(DisconnectReason.CONNECTION_LOST, "gone")))
         assertFalse(needsUserAction(exhausted(TransportException("Broken transport; encountered EOF"))))
         assertFalse(needsUserAction(exhausted(java.net.SocketException("Connection reset"))))
         assertFalse(needsUserAction(exhausted(java.util.concurrent.TimeoutException("Timeout expired"))))

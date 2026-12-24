@@ -49,13 +49,22 @@ class KeyboardInteractiveGate @Inject constructor() {
     // No session exists yet when newProvider() is called, so the label is attached separately.
     private val labels = ConcurrentHashMap<Any, String>()
 
+    private val cancelledByUser = ConcurrentHashMap.newKeySet<Any>()
+
     /**
      * Called at the start of every attempt on that provider, reconnects included. resolve runs before
      * [SessionManager.openSession] assigns a session, so [newProvider] has nothing to attach yet.
      */
     fun label(token: Any, sessionLabel: String) {
         labels[token] = sessionLabel
+        cancelledByUser.remove(token)
     }
+
+    /**
+     * Whether the user dismissed this provider's prompt during the current attempt. Read it before
+     * [cancel]. The dialog answers Cancel and an empty Submit alike, so both count.
+     */
+    fun userCancelled(token: Any): Boolean = token in cancelledByUser
 
     private fun requestResponse(
         token: Any,
@@ -78,6 +87,7 @@ class KeyboardInteractiveGate @Inject constructor() {
                         echo
                     ) { response ->
                         if (inFlight.remove(token) != null) {
+                            if (response.isEmpty()) cancelledByUser.add(token)
                             _pending.update { m -> m - token }
                             deferred.complete(response)
                         }
@@ -86,7 +96,7 @@ class KeyboardInteractiveGate @Inject constructor() {
                 deferred.await()
             }
         } finally {
-            // An interrupted runBlocking never resumes its body, and nobody cancel()s a hop's provider.
+            // An interrupted runBlocking never resumes its body.
             if (inFlight.remove(token) != null) _pending.update { it - token }
         }
 
@@ -101,6 +111,7 @@ class KeyboardInteractiveGate @Inject constructor() {
      * calling [KeyboardInteractivePrompt.respond] directly.
      */
     fun cancel(token: Any) {
+        cancelledByUser.remove(token)
         labels.remove(token) // re-attached by label() before the next attempt on this provider, if any
         val deferred = inFlight.remove(token)
         if (deferred != null) {

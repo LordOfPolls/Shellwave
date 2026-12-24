@@ -102,6 +102,12 @@ internal fun needsUserAction(e: Throwable): Boolean {
     e.signRefusal()?.let { return it == SignRefusal.DECLINED || it == SignRefusal.TIMED_OUT }
     val causes = generateSequence(e) { it.cause }.take(10).toList()
     if (causes.any { (it as? SSHException)?.disconnectReason == DisconnectReason.HOST_KEY_NOT_VERIFIABLE }) return true
+    // OpenSSH reports MaxAuthTries as a PROTOCOL_ERROR, so only its message tells it from a drop.
+    val tooManyTries = causes.any {
+        (it as? SSHException)?.disconnectReason == DisconnectReason.NO_MORE_AUTH_METHODS_AVAILABLE ||
+            it.message?.contains("Too many authentication failures") == true
+    }
+    if (tooManyTries) return true
     // sshj also wraps a transport that died mid-auth, its keyboard-interactive NPE included, in a UserAuthException.
     return classifyConnectFailure(e) == FailureKind.AUTH &&
         causes.none {
@@ -109,6 +115,18 @@ internal fun needsUserAction(e: Throwable): Boolean {
                 it is InterruptedIOException || it is TimeoutException || it is NullPointerException
         }
 }
+
+/** Fixed wording only: this goes in a notification, so nothing the server sent may reach it. */
+internal fun stopReason(e: Throwable, promptCancelled: Boolean): String =
+    when {
+        promptCancelled -> "You cancelled the sign-in prompt."
+        e.signRefusal() == SignRefusal.DECLINED -> "You refused the signature."
+        e.signRefusal() == SignRefusal.TIMED_OUT -> "The fingerprint prompt timed out."
+        generateSequence(e) { it.cause }.take(10).any {
+            (it as? SSHException)?.disconnectReason == DisconnectReason.HOST_KEY_NOT_VERIFIABLE
+        } -> "The server's host key wasn't accepted."
+        else -> "Sign-in failed."
+    }
 
 internal fun failureHeading(
     kind: FailureKind,

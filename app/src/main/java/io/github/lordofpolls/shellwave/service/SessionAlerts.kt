@@ -66,6 +66,17 @@ open class SessionAlerts @Inject constructor(@ApplicationContext private val con
         )
     }
 
+    // The drop's id, to replace its "reconnecting" text. The id stays in `alerted`, so a later
+    // manual reconnect replaces this one in turn.
+    open fun stopped(sessionId: Long, label: String, reason: String) {
+        alert(
+            notificationId(sessionId),
+            title = "$label stopped reconnecting",
+            body = "$reason Open Shellwave to retry.",
+            autoDismissMs = null,
+        )
+    }
+
     // Its own notification id, or a drop or reconnect banner for the same session replaces it unseen.
     open fun notice(sessionId: Long, label: String, message: String) {
         alert(
