@@ -5,6 +5,7 @@ import android.net.Uri
 import android.provider.OpenableColumns
 import net.schmizz.sshj.xfer.InMemoryDestFile
 import net.schmizz.sshj.xfer.InMemorySourceFile
+import net.schmizz.sshj.xfer.LocalDestFile
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
@@ -34,6 +35,11 @@ internal class UriDestFile(private val context: Context, private val uri: Uri) :
     InMemoryDestFile() {
     /** Present only because [net.schmizz.sshj.xfer.LocalDestFile] requires it. */
     override fun getLength(): Long = 0L
+
+    // InMemoryDestFile's own versions throw AssertionError.
+    override fun getTargetDirectory(dirname: String): LocalDestFile = throw IOException("That's a directory")
+
+    override fun getChild(name: String): LocalDestFile = throw IOException("That's a directory")
 
     override fun getOutputStream(): OutputStream = getOutputStream(false)
 

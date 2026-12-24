@@ -20,6 +20,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.isActive
@@ -37,6 +38,7 @@ import net.schmizz.sshj.connection.channel.forwarded.SocketForwardingConnectList
 import net.schmizz.sshj.sftp.FileAttributes
 import net.schmizz.sshj.sftp.FileMode
 import net.schmizz.sshj.sftp.OpenMode
+import net.schmizz.sshj.sftp.SFTPFileTransfer
 import net.schmizz.sshj.transport.verification.HostKeyVerifier
 import net.schmizz.sshj.xfer.FileTransfer
 import net.schmizz.sshj.xfer.TransferListener
@@ -141,8 +143,8 @@ open class SshConnection(
     private var forwardsStopped = false
 
     // The SFTP client, or nothing on the SCP fallback path - SCPFileTransfer opens and closes its
-    // own Session per call and exposes no handle to interrupt early, so cancelActiveTransfer is
-    // best-effort there. Closing this from another thread aborts a blocked SFTP read/write, which
+    // own Session per call and exposes no handle to interrupt early, so a cancelled SCP copy only
+    // stops at its next progress report. Closing this from another thread aborts a blocked SFTP read/write, which
     // makes a transfer cancellable at all: marking the coroutine cancelled alone would never be
     // noticed by a purely-blocking sshj call.
     @Volatile
@@ -807,15 +809,6 @@ open class SshConnection(
             ssh.newSCPFileTransfer() to null
         }
 
-    /** Single-file only, so `TransferListener.directory` just recurses into itself. */
-    private fun fileTransferListener(onProgress: (bytesTransferred: Long, totalBytes: Long) -> Unit): TransferListener =
-        object : TransferListener {
-            override fun directory(name: String): TransferListener = this
-
-            override fun file(name: String, size: Long): StreamCopier.Listener =
-                StreamCopier.Listener { transferred -> onProgress(transferred, size) }
-        }
-
     /**
      * Only answerable via SFTP's `stat`, so an unavailable subsystem is `Result.failure` and not a
      * guessed `false`: a caller must never mistake "couldn't check" for "doesn't exist" and clobber
@@ -949,11 +942,13 @@ open class SshConnection(
                 val (xfer, closeable) = openFileTransfer()
                 activeTransfer = closeable
                 try {
+                    // A cancel while the channel was opening found nothing to close.
+                    ensureActive()
                     xfer.transferListener = listener
                     xfer.download(remotePath, UriDestFile(context, destination))
                 } finally {
                     runCatching { closeable?.close() }
-                    activeTransfer = null
+                    if (activeTransfer === closeable) activeTransfer = null
                 }
                 if (expectedSize >= 0 && lastReported != expectedSize) {
                     Result.failure(IOException("Downloaded $lastReported bytes but the remote file is $expectedSize bytes - the transfer looks incomplete"))
@@ -963,9 +958,8 @@ open class SshConnection(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                // Broad, beyond IOException: pointing this at a remote directory hits sshj's
-                // LocalDestFile.getTargetDirectory, which InMemoryDestFile throws a bare
-                // AssertionError from.
+                // Broad, beyond IOException: sshj reports a dropped transport with an
+                // IllegalStateException.
                 Result.failure(e)
             }
         }
@@ -997,11 +991,14 @@ open class SshConnection(
                 val (xfer, closeable) = openFileTransfer()
                 activeTransfer = closeable
                 try {
+                    ensureActive()
                     xfer.transferListener = listener
+                    // Otherwise sshj follows up with a chmod to the source's 0644, existing files included.
+                    (xfer as? SFTPFileTransfer)?.preserveAttributes = false
                     xfer.upload(localSource, remotePath)
                 } finally {
                     runCatching { closeable?.close() }
-                    activeTransfer = null
+                    if (activeTransfer === closeable) activeTransfer = null
                 }
                 val remoteSize =
                     try {
@@ -1093,10 +1090,14 @@ open class SshConnection(
     /**
      * Closes [activeTransfer], the SFTP client actually doing the copy, which aborts its blocked
      * read/write and unwinds the suspended call as a failure the caller recognises. A no-op on the SCP
-     * fallback path, where sshj gives no handle to interrupt early.
+     * fallback path, where sshj gives no handle to interrupt early; cancelling the calling coroutine
+     * is what stops that one.
      */
     fun cancelActiveTransfer() {
-        activeTransfer?.let { runCatching { it.close() } }
+        val transfer = activeTransfer ?: return
+        // Off the main thread: a socket write refused there has already advanced sshj's cipher state,
+        // which costs the whole session.
+        scope.launch(Dispatchers.IO) { runCatching { transfer.close() } }
     }
 
     /** SFTP-only, like [listRemoteDirectory]: there is no rename over SCP to fall back to. */
@@ -1182,6 +1183,23 @@ internal fun serveForward(serverSocket: ServerSocket, transportUp: () -> Boolean
         }
     }
 }
+
+/**
+ * Single-file only, so `TransferListener.directory` just recurses into itself. Throwing from the
+ * listener is what stops a copy that has nothing to close, SCP's among them.
+ */
+internal fun CoroutineScope.fileTransferListener(
+    onProgress: (bytesTransferred: Long, totalBytes: Long) -> Unit
+): TransferListener =
+    object : TransferListener {
+        override fun directory(name: String): TransferListener = this
+
+        override fun file(name: String, size: Long): StreamCopier.Listener =
+            StreamCopier.Listener { transferred ->
+                ensureActive()
+                onProgress(transferred, size)
+            }
+    }
 
 /** Closing a listener can leave its loop in a channel open for seconds, by when a restart may own [id]. */
 internal fun <T : Any> Map<Long, T>.superseded(id: Long, owner: T): Boolean = get(id).let { it != null && it !== owner }
