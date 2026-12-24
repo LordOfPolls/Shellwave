@@ -42,6 +42,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -97,6 +98,24 @@ internal object TextMateAssets {
     }
 }
 
+internal data class SaveConflictPrompt(val title: String, val text: String, val offerReload: Boolean)
+
+/** A save that died partway moved the server's mtime itself, and reloading would fetch the stump. */
+internal fun saveConflictPrompt(name: String, lastSaveFailed: Boolean): SaveConflictPrompt =
+    if (lastSaveFailed) {
+        SaveConflictPrompt(
+            title = "The last save of \"$name\" didn't finish",
+            text = "The copy on the server may be incomplete. Overwrite it with your version?",
+            offerReload = false,
+        )
+    } else {
+        SaveConflictPrompt(
+            title = "\"$name\" changed on the server since you opened it",
+            text = "Overwrite it with your version, or reload and lose your changes?",
+            offerReload = true,
+        )
+    }
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun RemoteTextEditorScreen(
@@ -121,6 +140,7 @@ fun RemoteTextEditorScreen(
     var saving by remember { mutableStateOf(false) }
     var menuOpen by remember { mutableStateOf(false) }
     var conflict by remember { mutableStateOf(false) }
+    var lastSaveFailed by rememberSaveable(sessionId, path) { mutableStateOf(false) }
     var confirmReload by remember { mutableStateOf(false) }
     var confirmDiscard by remember { mutableStateOf(false) }
     var opError by remember { mutableStateOf<String?>(null) }
@@ -182,6 +202,7 @@ fun RemoteTextEditorScreen(
             onSuccess = { text ->
                 show(text, text.text)
                 dirty = false
+                lastSaveFailed = false
             },
             onFailure = { e ->
                 val message =
@@ -199,14 +220,19 @@ fun RemoteTextEditorScreen(
         val snapshot = editor.text.toString()
         val updated = base.copy(text = snapshot)
         saving = true
+        // Set before the write so a rotation that drops the result still knows it was ours.
+        val previousSaveFailed = lastSaveFailed
+        lastSaveFailed = true
         scope.launch {
             conn.writeRemoteText(path, RemoteTextCodec.encode(updated), expectedMtime).fold(
                 onSuccess = { mtime ->
                     loaded = updated.copy(mtime = mtime)
+                    lastSaveFailed = false
                     dirty = editor.text.toString() != snapshot
                 },
                 onFailure = { e ->
                     if (e is RemoteFileChanged) {
+                        lastSaveFailed = previousSaveFailed
                         conflict = true
                     } else {
                         opError = "Couldn't save \"$name\": ${describeSftpFailure(e, SftpOp.Write, path)}"
@@ -311,10 +337,11 @@ fun RemoteTextEditorScreen(
     }
 
     if (conflict) {
+        val prompt = saveConflictPrompt(name, lastSaveFailed)
         AlertDialog(
             onDismissRequest = { conflict = false },
-            title = { Text("\"$name\" changed on the server since you opened it") },
-            text = { Text("Overwrite it with your version, or reload and lose your changes?") },
+            title = { Text(prompt.title) },
+            text = { Text(prompt.text) },
             confirmButton = {
                 TextButton(onClick = {
                     conflict = false
@@ -324,10 +351,12 @@ fun RemoteTextEditorScreen(
             dismissButton = {
                 Row {
                     TextButton(onClick = { conflict = false }) { Text("Cancel") }
-                    TextButton(onClick = {
-                        conflict = false
-                        confirmReload = true
-                    }) { Text("Reload") }
+                    if (prompt.offerReload) {
+                        TextButton(onClick = {
+                            conflict = false
+                            confirmReload = true
+                        }) { Text("Reload") }
+                    }
                 }
             },
         )
