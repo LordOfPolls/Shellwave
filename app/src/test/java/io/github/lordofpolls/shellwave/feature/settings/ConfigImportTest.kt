@@ -12,8 +12,11 @@ import io.github.lordofpolls.shellwave.core.prefs.BellMode
 import io.github.lordofpolls.shellwave.core.prefs.ColourTheme
 import io.github.lordofpolls.shellwave.core.prefs.ReachabilityInterval
 import io.github.lordofpolls.shellwave.core.prefs.ThemeMode
+import io.github.lordofpolls.shellwave.terminal.DEFAULT_COLOR_SCHEME
+import io.github.lordofpolls.shellwave.terminal.ansiColors
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
@@ -113,7 +116,7 @@ class ConfigImportTest {
             foreground = -1,
             cursor = -65536,
             selection = -8355712,
-            ansiColorsCsv = "#000000,#ffffff",
+            ansiColorsCsv = List(16) { "#%06X".format(it) }.joinToString(","),
         )
 
     private val layout = KeyBarLayoutEntity(id = 9, name = "Vim", keysJson = "[]", rows = 2)
@@ -244,6 +247,32 @@ class ConfigImportTest {
         val thrown =
             assertThrows(IllegalArgumentException::class.java) { parseConfigImport(newer) }
         assertTrue(thrown.message!!.contains("Update Shellwave"))
+    }
+
+    @Test
+    fun refusesRowsThatWouldBreakTheAppNamingThem() {
+        val sixteen = scheme.ansiColorsCsv
+        fun refused(part: String, text: String) {
+            val thrown = assertThrows(IllegalArgumentException::class.java) { parseConfigImport(text) }
+            assertTrue(thrown.message, thrown.message!!.contains(part))
+        }
+
+        refused("Solarized", export().replace(sixteen, "#000000,#ffffff"))
+        refused("Solarized", export().replace(sixteen, sixteen.replace("#000000", "black")))
+        refused("Solarized", export().replace(sixteen, "$sixteen,oops"))
+        refused("nas login", export(credentials = listOf(credential.copy(type = "MAGIC"))))
+        refused("nas", export(hosts = listOf(host.copy(port = 0))))
+        refused("nas", export(hosts = listOf(host.copy(port = 65536))))
+        listOf("a b", "a,b", "*.example", "a?", "!a", "a|b", "a\u0007b", " ").forEach {
+            refused("nas", export(hosts = listOf(host.copy(hostname = it))))
+        }
+    }
+
+    @Test
+    fun aMalformedStoredSchemeFallsBackToTheDefaultColours() {
+        listOf("", "#000000", "nonsense", "${scheme.ansiColorsCsv},#000000").forEach {
+            assertArrayEquals(DEFAULT_COLOR_SCHEME.ansiColors(), scheme.copy(ansiColorsCsv = it).ansiColors())
+        }
     }
 
     @Test

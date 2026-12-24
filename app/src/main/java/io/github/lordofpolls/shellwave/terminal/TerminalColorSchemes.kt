@@ -34,10 +34,15 @@ fun parseHexColorOrNull(text: String): Int? {
 
 fun Int.toHexColorString(): String = "#%06X".format(this and 0xFFFFFF)
 
-private fun String.hexToColorInt(): Int = 0xFF000000.toInt() or substring(1).toInt(16)
+internal fun parseAnsiColorsOrNull(csv: String): IntArray? {
+    val parts = csv.split(",")
+    val colors = parts.mapNotNull(::parseHexColorOrNull)
+    return colors.toIntArray().takeIf { parts.size == ANSI_COLOR_COUNT && colors.size == ANSI_COLOR_COUNT }
+}
 
+// A stored row can be malformed, and the default scheme is applied on every launch.
 fun ColorSchemeEntity.ansiColors(): IntArray =
-    ansiColorsCsv.split(",").map { it.hexToColorInt() }.toIntArray()
+    parseAnsiColorsOrNull(ansiColorsCsv) ?: parseAnsiColorsOrNull(DEFAULT_COLOR_SCHEME.ansiColorsCsv)!!
 
 private fun ansiColorsCsv(colors: IntArray): String {
     require(colors.size == ANSI_COLOR_COUNT) { "Expected $ANSI_COLOR_COUNT ANSI colours, got ${colors.size}" }

@@ -14,6 +14,7 @@ import io.github.lordofpolls.shellwave.core.db.entities.CredentialEntity
 import io.github.lordofpolls.shellwave.core.db.entities.HostEntity
 import io.github.lordofpolls.shellwave.core.db.entities.KeyBarLayoutEntity
 import io.github.lordofpolls.shellwave.core.db.entities.PortForwardEntity
+import io.github.lordofpolls.shellwave.core.db.entities.PortForwardType
 import io.github.lordofpolls.shellwave.core.db.entities.ScriptEntity
 import io.github.lordofpolls.shellwave.core.db.entities.TerminalProfileEntity
 import io.github.lordofpolls.shellwave.core.prefs.AppearancePreferences
@@ -26,6 +27,7 @@ import io.github.lordofpolls.shellwave.core.prefs.SessionLayoutPreferences
 import io.github.lordofpolls.shellwave.core.prefs.ThemeMode
 import io.github.lordofpolls.shellwave.core.prefs.WidgetPreferences
 import io.github.lordofpolls.shellwave.feature.glance.ScriptWidget
+import io.github.lordofpolls.shellwave.terminal.parseAnsiColorsOrNull
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONException
@@ -127,17 +129,53 @@ fun parseConfigImport(text: String): ParsedConfig {
             colorSchemes = root.objects("colourSchemes").map { it.toColorScheme() },
             keyBarLayouts = root.objects("keyBarLayouts").map { it.toKeyBarLayout() },
             settings = root.optJSONObject("settings").toImportedSettings(),
-        )
+        ).also(::validate)
     } catch (e: JSONException) {
         throw IllegalArgumentException("That export is missing something Shellwave needs: ${e.message}")
     }
 }
 
+private val PORTS = 1..65535
+private const val HOSTNAME_FORBIDDEN = ",*?!|"
+
+private fun validate(config: ParsedConfig) {
+    config.colorSchemes.forEach {
+        require(parseAnsiColorsOrNull(it.ansiColorsCsv) != null) {
+            "Colour scheme \"${it.name}\" needs 16 colours written as #RRGGBB."
+        }
+    }
+    config.credentials.forEach { credential ->
+        require(CredentialType.entries.any { it.name == credential.type }) {
+            "Credential \"${credential.label ?: credential.id}\" has an unknown type, \"${credential.type}\"."
+        }
+    }
+    config.hosts.forEach {
+        requirePort(it.port, "Host \"${it.importName()}\"")
+        requireHostname(it.hostname, "Host \"${it.importName()}\"")
+    }
+    config.portForwards.forEach {
+        val name = "Tunnel on port ${it.bindPort}"
+        // 0 asks the server to pick a port, which only a remote forward can do.
+        if (it.type != PortForwardType.REMOTE.name || it.bindPort != 0) requirePort(it.bindPort, name)
+        it.targetPort?.let { port -> requirePort(port, name) }
+        it.targetHost?.let { host -> requireHostname(host, name) }
+    }
+}
+
+private fun requirePort(port: Int, item: String) =
+    require(port in PORTS) { "$item: $port is not a port between 1 and 65535." }
+
+private fun requireHostname(hostname: String, item: String) =
+    require(
+        hostname.isNotEmpty() &&
+            hostname.none { it.isWhitespace() || it.isISOControl() || it in HOSTNAME_FORBIDDEN },
+    ) { "$item: its hostname is empty or holds spaces or one of $HOSTNAME_FORBIDDEN" }
+
 private fun JSONObject.toHost(): HostEntity =
     HostEntity(
         id = getLong("id"),
         label = stringOrNull("label"),
-        hostname = getString("hostname"),
+        hostname = getString("hostname").trim(),
         port = getInt("port"),
         username = getString("username"),
         credentialId = getLong("credentialId"),
@@ -172,7 +210,7 @@ private fun JSONObject.toPortForward(): PortForwardEntity =
         type = getString("type"),
         bindAddress = stringOrNull("bindAddress"),
         bindPort = getInt("bindPort"),
-        targetHost = stringOrNull("targetHost"),
+        targetHost = stringOrNull("targetHost")?.trim(),
         targetPort = intOrNull("targetPort"),
         autoStart = optBoolean("autoStart"),
     )
