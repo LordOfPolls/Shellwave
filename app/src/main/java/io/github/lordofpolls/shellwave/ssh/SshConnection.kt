@@ -460,7 +460,7 @@ open class SshConnection(
         agentKeys = emptyList()
         gate?.cancel(this)
         agentJobs.forEach { it.cancel() }
-        agentChannels.toList().also { agentChannels.clear() }.forEach { channel ->
+        ArrayList(agentChannels).also { agentChannels.clear() }.forEach { channel ->
             runCatching { channel.inputStream.close() }
             scope.launch(Dispatchers.IO) { runCatching { channel.close() } }
         }
@@ -782,13 +782,13 @@ open class SshConnection(
      */
     open fun stopAllForwards() {
         synchronized(forwardLock) { forwardsStopped = true }
-        localForwarders.keys.toList()
+        localForwarders.keys
             .forEach { id -> localForwarders.remove(id)?.let { runCatching { it.close() } } }
-        remoteForwards.keys.toList().forEach { id ->
+        remoteForwards.keys.forEach { id ->
             remoteForwards.remove(id)
                 ?.let { forward -> runCatching { ssh.remotePortForwarder.cancel(forward) } }
         }
-        dynamicForwarders.keys.toList()
+        dynamicForwarders.keys
             .forEach { id -> dynamicForwarders.remove(id)?.let { runCatching { it.close() } } }
     }
 

@@ -357,11 +357,6 @@ constructor(
 
     private fun specLabel(spec: ConnectionSpec) = "${spec.username}@${spec.hostname}:${spec.port}"
 
-    /** Each keyboard-interactive provider on the route, with the name its prompt shows. */
-    private fun promptProviders(spec: ConnectionSpec, targetLabel: String) =
-        (spec.proxyHops.map { it.authMethod to "jump host ${it.username}@${it.hostname}" } + (spec.authMethod to targetLabel))
-            .mapNotNull { (method, label) -> (method as? AuthMethod.KeyboardInteractive)?.let { it.provider to label } }
-
     // The status flip is the claim: the backoff loop and a manual retry can race, and only the one
     // that moves the entry out of [from] may start an attempt.
     private fun claimAttempt(entry: Entry, vararg from: SessionStatus): Boolean =
@@ -396,13 +391,13 @@ constructor(
         entry.agentKeys = emptyList()
         entry.connection.disconnect()
         signApprovalsOf(entry.spec.authMethod, entry.spec.proxyHops).firstOrNull()?.gate?.cancel(entry.connection)
-        promptProviders(entry.spec, entry.label).forEach { (provider, _) -> keyboardInteractiveGate.cancel(provider) }
+        promptProviders(entry.spec.authMethod, entry.spec.proxyHops, entry.label).forEach { (provider, _) -> keyboardInteractiveGate.cancel(provider) }
         publish()
     }
 
     /** The persistent notification's "disconnect all" action, and used when the user explicitly wants a clean slate. */
     fun disconnectAll() {
-        entries.keys.toList().forEach { closeSession(it) }
+        entries.keys.forEach { closeSession(it) }
     }
 
     /**
@@ -615,7 +610,7 @@ constructor(
         )
         // Re-labelled on every attempt (including reconnects), since cancel() below clears it - see
         // KeyboardInteractiveGate.label's doc.
-        val prompts = promptProviders(spec, entry.label)
+        val prompts = promptProviders(spec.authMethod, spec.proxyHops, entry.label)
         prompts.forEach { (provider, label) -> keyboardInteractiveGate.label(provider, label) }
         // Per-host overrides, read fresh on every attempt rather than cached: an override edited
         // while this session was disconnected should be honoured by its next connection. Falls back
@@ -795,7 +790,8 @@ constructor(
     // Callable from IO threads; the lock makes the last snapshot built the last one stored.
     private fun publish() = synchronized(publishLock) {
         _summaries.value =
-            entries.values.sortedBy { it.id }
+            // sortedBy alone throws if the only session is removed as it copies.
+            ArrayList(entries.values).sortedBy { it.id }
                 .map {
                     SessionSummary(
                         it.id,

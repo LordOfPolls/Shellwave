@@ -108,7 +108,7 @@ internal class Socks5Forwarder(
     /** Closes the listener and every in-flight proxied connection - see class doc. */
     fun close() {
         runCatching { serverSocket.close() }
-        activeSockets.toList().forEach { runCatching { it.close() } }
+        activeSockets.forEach { runCatching { it.close() } }
     }
 
     private suspend fun handleClient(socket: Socket) {
