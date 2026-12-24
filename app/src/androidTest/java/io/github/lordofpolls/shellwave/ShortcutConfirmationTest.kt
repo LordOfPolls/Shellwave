@@ -43,6 +43,8 @@ class ShortcutConfirmationTest {
         button?.performAction(AccessibilityNodeInfo.ACTION_CLICK)
     }
     @Test fun externalShortcutRequiresConsentOnColdAndWarmLaunch() = runBlocking {
+        // On a fresh install the notification prompt would cover the consent dialog.
+        shell("pm grant ${context.packageName} android.permission.POST_NOTIFICATIONS")
         val db = DatabaseModule.provideDatabase(context)
         val credential = CredentialEntity(type = "PASSWORD", label = null, keystoreAlias = null,
             secretIv = null, secretCiphertext = null, passphraseIv = null, passphraseCiphertext = null,

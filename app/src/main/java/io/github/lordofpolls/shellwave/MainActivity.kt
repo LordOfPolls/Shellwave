@@ -321,7 +321,8 @@ class MainActivity : FragmentActivity() {
         super.onCreate(savedInstanceState)
         scriptRunController.attach(this)
         enableEdgeToEdge()
-        handleIntent(intent)
+        // A recreated Activity still holds the launch intent, which has already been acted on.
+        if (savedInstanceState == null) handleIntent(intent)
 
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
@@ -339,10 +340,11 @@ class MainActivity : FragmentActivity() {
             }
         }
 
-        // API 36+ Local Network Protection: without this runtime grant, connects to
-        // RFC1918/link-local addresses - every host this app talks to - silently time out instead
-        // of failing fast. Every host here is user-chosen, so it's safe to request unconditionally.
-        if (ContextCompat.checkSelfPermission(
+        // Local Network Protection: without this runtime grant, connects to RFC1918/link-local
+        // addresses silently time out instead of failing fast.
+        if (savedInstanceState == null &&
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.CINNAMON_BUN &&
+            ContextCompat.checkSelfPermission(
                 this,
                 Manifest.permission.ACCESS_LOCAL_NETWORK
             ) != PackageManager.PERMISSION_GRANTED
@@ -817,27 +819,35 @@ class MainActivity : FragmentActivity() {
                     }
                 }
 
+                var shortcutHostId by rememberSaveable { mutableStateOf(-1L) }
                 var shortcutHost by remember { mutableStateOf<HostEntity?>(null) }
+                fun closeShortcutPrompt() {
+                    shortcutHostId = -1L
+                    shortcutHost = null
+                }
+                LaunchedEffect(shortcutHostId) {
+                    shortcutHost = if (shortcutHostId >= 0) hostDao.getById(shortcutHostId) else null
+                }
                 shortcutHost?.let { host ->
                     AlertDialog(
-                        onDismissRequest = { shortcutHost = null },
+                        onDismissRequest = ::closeShortcutPrompt,
                         title = { Text("Connect to saved host?") },
                         text = { Text("Connect to ${host.username}@${host.hostname}:${host.port}?") },
                         confirmButton = {
                             TextButton(onClick = {
-                                shortcutHost = null
+                                closeShortcutPrompt()
                                 connectSaved(host)
                             }) { Text("Connect") }
                         },
                         dismissButton = {
-                            TextButton(onClick = { shortcutHost = null }) { Text("Cancel") }
+                            TextButton(onClick = ::closeShortcutPrompt) { Text("Cancel") }
                         },
                     )
                 }
                 val openHostRequestedState by openHostRequested
                 LaunchedEffect(openHostRequestedState) {
                     if (openHostRequestedState >= 0) {
-                        hostDao.getById(openHostRequestedState)?.let { shortcutHost = it }
+                        shortcutHostId = openHostRequestedState
                         openHostRequested.value = -1L
                     }
                 }
