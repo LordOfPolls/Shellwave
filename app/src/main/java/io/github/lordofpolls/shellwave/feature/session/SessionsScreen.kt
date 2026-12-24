@@ -140,6 +140,7 @@ fun SessionsScreen(
     onEditHost: (hostId: Long) -> Unit = {},
     onReconnect: (sessionId: Long) -> Unit = sessionManager::reconnectNow,
     initialSessionId: Long? = null,
+    onSessionSelected: (sessionId: Long) -> Unit = {},
     // No fixed host: typed into whichever session is focused here.
     sendToCurrentScripts: List<ScriptEntity> = emptyList(),
     // Unfiltered: the filtering that matters is per-session, and only this screen knows the
@@ -195,6 +196,7 @@ fun SessionsScreen(
     val searchController = rememberTerminalSearchController(selectedId)
 
     fun selectSession(id: Long) {
+        onSessionSelected(id)
         scope.launch { navigator.navigateTo(ListDetailPaneScaffoldRole.Detail, id) }
     }
 

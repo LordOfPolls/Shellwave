@@ -1037,6 +1037,7 @@ class MainActivity : FragmentActivity() {
                                             },
                                             onReconnect = { reconnectSession(it) },
                                             initialSessionId = targetSessionId,
+                                            onSessionSelected = { targetSessionId = it },
                                             sendToCurrentScripts = sendToCurrentScripts,
                                             captureScripts = captureScripts,
                                             onRunScript = { script, connection ->
