@@ -106,10 +106,10 @@ import io.github.lordofpolls.shellwave.feature.nav.useNavigationRail
 import io.github.lordofpolls.shellwave.feature.scripts.RunHistoryScreen
 import io.github.lordofpolls.shellwave.feature.scripts.ScriptEditorScreen
 import io.github.lordofpolls.shellwave.feature.scripts.ScriptMode
+import io.github.lordofpolls.shellwave.feature.scripts.ScriptRunController
 import io.github.lordofpolls.shellwave.feature.scripts.ScriptRunDialogs
 import io.github.lordofpolls.shellwave.feature.scripts.ScriptTemplates
 import io.github.lordofpolls.shellwave.feature.scripts.ScriptsScreen
-import io.github.lordofpolls.shellwave.feature.scripts.rememberScriptRunController
 import io.github.lordofpolls.shellwave.feature.scripts.unlockFailureMessage
 import io.github.lordofpolls.shellwave.feature.session.RemoteTextEditorScreen
 import io.github.lordofpolls.shellwave.feature.session.SessionsListScreen
@@ -143,6 +143,7 @@ import io.github.lordofpolls.shellwave.terminal.DEFAULT_COLOR_SCHEME
 import io.github.lordofpolls.shellwave.ui.design.LocalReadableInset
 import io.github.lordofpolls.shellwave.ui.design.ShellwaveTheme
 import io.github.lordofpolls.shellwave.ui.design.readableInset
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import java.io.File
@@ -298,6 +299,8 @@ class MainActivity : FragmentActivity() {
 
     @Inject lateinit var biometricGate: BiometricGate
 
+    @Inject lateinit var scriptRunController: ScriptRunController
+
     private val requestLocalNetworkPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
 
     private var notificationsGranted = mutableStateOf(true)
@@ -316,6 +319,7 @@ class MainActivity : FragmentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        scriptRunController.attach(this)
         enableEdgeToEdge()
         handleIntent(intent)
 
@@ -522,24 +526,21 @@ class MainActivity : FragmentActivity() {
                     return id
                 }
 
-                val scriptRunController =
-                    rememberScriptRunController(
-                        hostDao = hostDao,
-                        credentialVault = credentialVault,
-                        scriptRunner = scriptRunner,
-                        scriptRunDao = scriptRunDao,
-                        sessionManager = sessionManager,
-                        activity = this@MainActivity,
-                        onSessionOpened = { id ->
-                            targetSessionId = id
-                            openTerminal()
-                        },
-                    )
+                val openedSessionId = scriptRunController.openedSessionId
+                LaunchedEffect(openedSessionId) {
+                    if (openedSessionId != null) {
+                        targetSessionId = openedSessionId
+                        openTerminal()
+                        scriptRunController.sessionShown()
+                    }
+                }
 
                 // A key that cannot be unsealed costs the forwarding, never the connection.
                 suspend fun unsealApprovedKeys(approvedKeys: List<CredentialEntity>): List<AgentKey> =
                     try {
                         resolveAgentKeys(approvedKeys, credentialVault, this@MainActivity)
+                    } catch (e: CancellationException) {
+                        throw e
                     } catch (e: Exception) {
                         if (!e.isBiometricCancellation()) scriptRunController.reportError(
                             "Couldn't unlock a key to forward, so this connection has no agent forwarding: " +
@@ -1444,6 +1445,11 @@ class MainActivity : FragmentActivity() {
                 }
             }
         }
+    }
+
+    override fun onDestroy() {
+        scriptRunController.detach(this)
+        super.onDestroy()
     }
 
     // MainActivity is launchMode="singleTop" (see the manifest), so tapping the notification while

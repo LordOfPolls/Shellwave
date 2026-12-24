@@ -30,7 +30,7 @@ class ScriptRequestBindingTest {
         try {
             instrumentation.runOnMainSync {
                 check(ScriptRunController(scope, activity.hostDao, activity.credentialVault, activity.scriptRunner,
-                    activity.scriptRunDao, activity.sessionManager, null, {}))
+                    activity.scriptRunDao, activity.sessionManager))
             }
         } finally {
             scope.cancel()

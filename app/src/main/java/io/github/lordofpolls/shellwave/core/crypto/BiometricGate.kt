@@ -4,6 +4,7 @@ import androidx.biometric.BiometricManager.Authenticators.BIOMETRIC_STRONG
 import androidx.biometric.BiometricPrompt
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.suspendCancellableCoroutine
 import javax.crypto.Cipher
 import javax.inject.Inject
@@ -21,10 +22,11 @@ class BiometricAuthException(val errorCode: Int, message: String) : Exception(me
  * abort quietly on cancellation while still surfacing every other failure.
  */
 fun Exception.isBiometricCancellation(): Boolean =
-    this is BiometricAuthException &&
-            (errorCode == BiometricPrompt.ERROR_USER_CANCELED ||
-                    errorCode == BiometricPrompt.ERROR_NEGATIVE_BUTTON ||
-                    errorCode == BiometricPrompt.ERROR_CANCELED)
+    this is CancellationException ||
+            (this is BiometricAuthException &&
+                    (errorCode == BiometricPrompt.ERROR_USER_CANCELED ||
+                            errorCode == BiometricPrompt.ERROR_NEGATIVE_BUTTON ||
+                            errorCode == BiometricPrompt.ERROR_CANCELED))
 
 /**
  * A `BIOMETRIC_STRONG` [BiometricPrompt] round trip, in the two shapes the vault's two biometric
@@ -77,8 +79,15 @@ class BiometricGate @Inject constructor() {
         subtitle: String?,
         description: String? = null,
         negativeLabel: String = "Cancel",
-    ): BiometricPrompt.CryptoObject? =
-        suspendCancellableCoroutine { cont ->
+    ): BiometricPrompt.CryptoObject? {
+        // BiometricPrompt only logs and returns here, which would leave the caller suspended for good.
+        if (activity.supportFragmentManager.isStateSaved) {
+            throw BiometricAuthException(
+                BiometricPrompt.ERROR_UNABLE_TO_PROCESS,
+                "The screen changed before the unlock prompt could open. Try again.",
+            )
+        }
+        return suspendCancellableCoroutine { cont ->
             val executor = ContextCompat.getMainExecutor(activity)
             val prompt =
                 BiometricPrompt(
@@ -120,4 +129,5 @@ class BiometricGate @Inject constructor() {
             cont.invokeOnCancellation { prompt.cancelAuthentication() }
             if (crypto != null) prompt.authenticate(info, crypto) else prompt.authenticate(info)
         }
+    }
 }

@@ -1,10 +1,7 @@
 package io.github.lordofpolls.shellwave.feature.scripts
 
-import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.fragment.app.FragmentActivity
 import io.github.lordofpolls.shellwave.core.crypto.CredentialVault
@@ -12,6 +9,7 @@ import io.github.lordofpolls.shellwave.core.crypto.isBiometricCancellation
 import io.github.lordofpolls.shellwave.core.db.dao.HostDao
 import io.github.lordofpolls.shellwave.core.db.dao.ScriptRunDao
 import io.github.lordofpolls.shellwave.core.db.dao.insertUnlessScriptDeleted
+import io.github.lordofpolls.shellwave.core.db.entities.HostEntity
 import io.github.lordofpolls.shellwave.core.db.entities.ScriptEntity
 import io.github.lordofpolls.shellwave.core.db.entities.ScriptRunEntity
 import io.github.lordofpolls.shellwave.core.util.substituteParams
@@ -23,11 +21,19 @@ import io.github.lordofpolls.shellwave.ssh.SessionStatus
 import io.github.lordofpolls.shellwave.ssh.SessionSummary
 import io.github.lordofpolls.shellwave.ssh.SshConnection
 import io.github.lordofpolls.shellwave.ssh.resolveConnectionSpec
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
+import javax.inject.Inject
+import javax.inject.Singleton
 
 private const val RUN_ERROR_TITLE = "Couldn't run script"
 
@@ -52,6 +58,7 @@ data class CaptureRunUiState(
  * collect-then-execute machine already here for `{{param}}` prompting rather than getting a
  * parallel one: [pendingHostChoice] -> [chooseHost] -> [pending] -> [confirmRun] -> `execute`.
  */
+@Singleton
 class ScriptRunController
 internal constructor(
     private val scope: CoroutineScope,
@@ -60,9 +67,29 @@ internal constructor(
     private val scriptRunner: ScriptRunner,
     private val scriptRunDao: ScriptRunDao,
     private val sessionManager: SessionManager,
-    private val activity: FragmentActivity?,
-    private val onSessionOpened: (Long) -> Unit,
 ) {
+    @Inject
+    constructor(
+        hostDao: HostDao,
+        credentialVault: CredentialVault,
+        scriptRunner: ScriptRunner,
+        scriptRunDao: ScriptRunDao,
+        sessionManager: SessionManager,
+    ) : this(
+        CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
+        hostDao,
+        credentialVault,
+        scriptRunner,
+        scriptRunDao,
+        sessionManager,
+    )
+
+    private var activity: FragmentActivity? = null
+    private val unlocks = SupervisorJob(scope.coroutineContext.job)
+
+    var openedSessionId by mutableStateOf<Long?>(null)
+        private set
+
     var pending by mutableStateOf<ScriptEntity?>(null)
         private set
     var pendingConnection: SshConnection? = null
@@ -90,6 +117,23 @@ internal constructor(
         private set
     var errorTitle by mutableStateOf(RUN_ERROR_TITLE)
         private set
+
+    fun attach(activity: FragmentActivity) {
+        // Reopening the app can create the new Activity before the old one is destroyed.
+        if (this.activity != null && this.activity !== activity) unlocks.cancelChildren()
+        this.activity = activity
+    }
+
+    fun detach(activity: FragmentActivity) {
+        if (this.activity !== activity) return
+        // A destroyed Activity takes the prompt's callback with it; a configuration change hands it on.
+        if (!activity.isChangingConfigurations) unlocks.cancelChildren()
+        this.activity = null
+    }
+
+    fun sessionShown() {
+        openedSessionId = null
+    }
 
     /**
      * [activeConnection] is the session to run on: required for [ScriptMode.SEND_TO_CURRENT], and for
@@ -205,12 +249,9 @@ internal constructor(
                 return
             }
             captureUiState = CaptureRunUiState(script.name, running = true)
-            val spec: ConnectionSpec
-            try {
-                spec = resolveConnectionSpec(host, hostDao, credentialVault, activity)
-            } catch (e: Exception) {
+            val spec = unlock(host)
+            if (spec == null) {
                 captureUiState = null
-                if (!e.isBiometricCancellation()) reportError(unlockFailureMessage(e))
                 return
             }
             // After the unlock: a biometric prompt sits there as long as the user takes to answer
@@ -266,15 +307,9 @@ internal constructor(
             reportError("The host this script targets no longer exists. Edit the script and pick another.")
             return
         }
-        val spec: ConnectionSpec
-        try {
-            spec = resolveConnectionSpec(host, hostDao, credentialVault, activity)
-        } catch (e: Exception) {
-            if (!e.isBiometricCancellation()) reportError(unlockFailureMessage(e))
-            return
-        }
+        val spec = unlock(host) ?: return
         val sessionId = sessionManager.openSession(spec)
-        onSessionOpened(sessionId)
+        openedSessionId = sessionId
         val command = substituteParams(script.snippet, values)
         val summary = awaitConnectOutcome(sessionManager.summaries, sessionId)
         if (summary == null) {
@@ -286,6 +321,17 @@ internal constructor(
             reportError(summary.error ?: "Connection failed")
         }
     }
+
+    /** Null if the unlock was abandoned, or failed and has been reported. */
+    private suspend fun unlock(host: HostEntity): ConnectionSpec? =
+        try {
+            scope.async(unlocks) { resolveConnectionSpec(host, hostDao, credentialVault, activity) }.await()
+        } catch (e: CancellationException) {
+            null
+        } catch (e: Exception) {
+            if (!e.isBiometricCancellation()) reportError(unlockFailureMessage(e))
+            null
+        }
 
     private fun runSendToCurrent(
         script: ScriptEntity,
@@ -306,28 +352,3 @@ internal suspend fun awaitConnectOutcome(summaries: Flow<List<SessionSummary>>, 
     summaries
         .map { list -> list.firstOrNull { it.id == sessionId } }
         .first { it?.status != SessionStatus.CONNECTING }
-
-@Composable
-fun rememberScriptRunController(
-    hostDao: HostDao,
-    credentialVault: CredentialVault,
-    scriptRunner: ScriptRunner,
-    scriptRunDao: ScriptRunDao,
-    sessionManager: SessionManager,
-    activity: FragmentActivity?,
-    onSessionOpened: (Long) -> Unit,
-): ScriptRunController {
-    val scope = rememberCoroutineScope()
-    return remember {
-        ScriptRunController(
-            scope,
-            hostDao,
-            credentialVault,
-            scriptRunner,
-            scriptRunDao,
-            sessionManager,
-            activity,
-            onSessionOpened
-        )
-    }
-}
