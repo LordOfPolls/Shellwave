@@ -265,8 +265,8 @@ private fun TunnelEditor(
 
     // DYNAMIC has no fixed destination, so it alone is saveable without target host/port.
     fun canSave(): Boolean =
-        bindPort.toIntOrNull() != null &&
-                (type == PortForwardType.DYNAMIC || (targetHost.isNotBlank() && targetPort.toIntOrNull() != null))
+        parseBindPortOrNull(bindPort, type) != null &&
+                (type == PortForwardType.DYNAMIC || (targetHost.isNotBlank() && parsePortOrNull(targetPort) != null))
 
     // A SOCKS5 listener is a local listener too, so LOCAL and DYNAMIC share the bind-port label and
     // the "expose to network" checkbox. Only REMOTE binds on the server and not here.
@@ -318,6 +318,7 @@ private fun TunnelEditor(
                 value = bindPort,
                 onValueChange = { bindPort = it },
                 label = { Text(if (bindsLocally) "Local port" else "Port on the server") },
+                isError = bindPort.isNotBlank() && parseBindPortOrNull(bindPort, type) == null,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
@@ -351,6 +352,7 @@ private fun TunnelEditor(
                     value = targetPort,
                     onValueChange = { targetPort = it },
                     label = { Text("Destination port") },
+                    isError = targetPort.isNotBlank() && parsePortOrNull(targetPort) == null,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
@@ -372,9 +374,9 @@ private fun TunnelEditor(
                                 hostId = hostId,
                                 type = type.name,
                                 bindAddress = if (bindsLocally && exposeToNetwork) "0.0.0.0" else null,
-                                bindPort = bindPort.toIntOrNull() ?: return@TextButton,
-                                targetHost = if (type == PortForwardType.DYNAMIC) null else targetHost,
-                                targetPort = if (type == PortForwardType.DYNAMIC) null else targetPort.toIntOrNull(),
+                                bindPort = parseBindPortOrNull(bindPort, type) ?: return@TextButton,
+                                targetHost = if (type == PortForwardType.DYNAMIC) null else targetHost.trim(),
+                                targetPort = if (type == PortForwardType.DYNAMIC) null else parsePortOrNull(targetPort),
                                 autoStart = autoStart,
                             ),
                         )

@@ -482,7 +482,7 @@ fun AddEditHostScreen(
     }
 
     fun canSave(): Boolean =
-        hostname.isNotBlank() && username.isNotBlank() && port.toIntOrNull() != null &&
+        hostname.isNotBlank() && username.isNotBlank() && parsePortOrNull(port) != null &&
                 (keepExistingCredential ||
                         when (authKind) {
                             AuthKind.PASSWORD -> password.isNotEmpty()
@@ -493,7 +493,7 @@ fun AddEditHostScreen(
                         })
 
     fun save() {
-        val portInt = port.toIntOrNull() ?: return
+        val portInt = parsePortOrNull(port) ?: return
         if (macAddress.isNotBlank() && parseMacAddress(macAddress) == null) {
             error = "\"$macAddress\" is not a MAC address - six hex pairs, like 3c:22:fb:01:02:03"
             return
@@ -555,7 +555,7 @@ fun AddEditHostScreen(
                     hostDao.insert(
                         HostEntity(
                             label = label.ifBlank { null },
-                            hostname = hostname,
+                            hostname = hostname.trim(),
                             port = portInt,
                             username = username,
                             credentialId = credentialId,
@@ -577,7 +577,7 @@ fun AddEditHostScreen(
                     hostDao.update(
                         existing.copy(
                             label = label.ifBlank { null },
-                            hostname = hostname,
+                            hostname = hostname.trim(),
                             port = portInt,
                             username = username,
                             credentialId = credentialId,
@@ -770,6 +770,7 @@ fun AddEditHostScreen(
                         onValueChange = { port = it },
                         label = { Text("Port") },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        isError = port.isNotBlank() && parsePortOrNull(port) == null,
                         singleLine = true,
                         modifier = Modifier.width(96.dp),
                     )
@@ -1143,8 +1144,8 @@ fun AddEditHostScreen(
                                 error = null
                                 val target =
                                     existing.copy(
-                                        hostname = hostname.ifBlank { existing.hostname },
-                                        port = port.toIntOrNull() ?: existing.port,
+                                        hostname = hostname.trim().ifBlank { existing.hostname },
+                                        port = parsePortOrNull(port) ?: existing.port,
                                         username = username.ifBlank { existing.username },
                                     )
                                 scope.launch {

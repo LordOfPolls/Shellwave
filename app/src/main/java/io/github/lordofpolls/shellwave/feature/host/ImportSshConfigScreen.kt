@@ -86,7 +86,7 @@ private class ImportEntryState(
     var importedPublicKeyPreview by mutableStateOf<String?>(null)
 
     fun isReady(): Boolean =
-        hostNameOverride.isNotBlank() && usernameOverride.isNotBlank() && portOverride.toIntOrNull() != null &&
+        hostNameOverride.isNotBlank() && usernameOverride.isNotBlank() && parsePortOrNull(portOverride) != null &&
                 when (credentialChoice) {
                     EntryCredentialChoice.EXISTING -> existingCredentialId != null
                     EntryCredentialChoice.PASSWORD -> password.isNotEmpty()
@@ -209,8 +209,8 @@ fun ImportSshConfigScreen(
                     hostDao.insert(
                         HostEntity(
                             label = state.parsed.alias,
-                            hostname = state.hostNameOverride,
-                            port = state.portOverride.toIntOrNull() ?: 22,
+                            hostname = state.hostNameOverride.trim(),
+                            port = parsePortOrNull(state.portOverride) ?: 22,
                             username = state.usernameOverride,
                             credentialId = credentialId,
                             lastConnectedAt = null,
@@ -415,6 +415,7 @@ private fun ImportEntryCard(
                 value = state.portOverride,
                 onValueChange = { state.portOverride = it },
                 label = { Text("Port") },
+                isError = state.portOverride.isNotBlank() && parsePortOrNull(state.portOverride) == null,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                 modifier = Modifier.fillMaxWidth(),
             )
