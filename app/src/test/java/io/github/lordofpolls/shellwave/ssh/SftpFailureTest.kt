@@ -85,4 +85,13 @@ class SftpFailureTest {
             message
         )
     }
+
+    @Test
+    fun `a server that can't replace by renaming gets a readable reason`() {
+        val e = SFTPException("RENAME-FLAGS are not supported in SFTPv3 and no supported server extension could be found")
+        assertEquals(
+            "this server can't replace a file by renaming; delete the existing one first.",
+            describeSftpFailure(e, SftpOp.Rename, "/tmp/old"),
+        )
+    }
 }

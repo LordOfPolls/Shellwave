@@ -49,6 +49,8 @@ internal fun describeSftpFailure(e: Throwable, op: SftpOp, path: String): String
             val message = e.message
             if (message.isNullOrBlank() || message.equals(StatusCode.FAILURE.name, ignoreCase = true)) {
                 failureReasonFor(op)
+            } else if (op == SftpOp.Rename && "not supported in SFTP" in message) {
+                "this server can't replace a file by renaming; delete the existing one first."
             } else {
                 message
             }

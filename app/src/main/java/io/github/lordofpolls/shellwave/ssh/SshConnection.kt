@@ -38,6 +38,7 @@ import net.schmizz.sshj.connection.channel.forwarded.SocketForwardingConnectList
 import net.schmizz.sshj.sftp.FileAttributes
 import net.schmizz.sshj.sftp.FileMode
 import net.schmizz.sshj.sftp.OpenMode
+import net.schmizz.sshj.sftp.RenameFlags
 import net.schmizz.sshj.sftp.SFTPFileTransfer
 import net.schmizz.sshj.transport.verification.HostKeyVerifier
 import net.schmizz.sshj.xfer.FileTransfer
@@ -1100,11 +1101,16 @@ open class SshConnection(
         scope.launch(Dispatchers.IO) { runCatching { transfer.close() } }
     }
 
-    /** SFTP-only, like [listRemoteDirectory]: there is no rename over SCP to fall back to. */
-    suspend fun renameRemote(fromPath: String, toPath: String): Result<Unit> =
+    /**
+     * SFTP-only, like [listRemoteDirectory]: there is no rename over SCP to fall back to. Pass
+     * [overwrite] only once the user has confirmed replacing [toPath].
+     */
+    suspend fun renameRemote(fromPath: String, toPath: String, overwrite: Boolean = false): Result<Unit> =
         withContext(Dispatchers.IO) {
             try {
-                ssh.newSFTPClient().use { it.rename(fromPath, toPath) }
+                val flags =
+                    if (overwrite) EnumSet.of(RenameFlags.OVERWRITE) else EnumSet.noneOf(RenameFlags::class.java)
+                ssh.newSFTPClient().use { it.rename(fromPath, toPath, flags) }
                 Result.success(Unit)
             } catch (e: IOException) {
                 Result.failure(e)

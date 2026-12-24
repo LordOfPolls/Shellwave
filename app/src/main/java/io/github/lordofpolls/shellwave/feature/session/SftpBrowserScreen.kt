@@ -336,9 +336,9 @@ fun SftpBrowserScreen(
 
     BackHandler(enabled = selected.isNotEmpty() || history.isNotEmpty()) { stepBack() }
 
-    fun renameEntry(entry: RemoteEntry, target: String) {
+    fun renameEntry(entry: RemoteEntry, target: String, overwrite: Boolean = false) {
         scope.launch {
-            connection.renameRemote(entry.path, target).fold(
+            connection.renameRemote(entry.path, target, overwrite).fold(
                 onSuccess = { reload() },
                 onFailure = { e ->
                     opError = "Couldn't rename \"${entry.name}\": ${describeSftpFailure(e, SftpOp.Rename, entry.path)}"
@@ -592,7 +592,7 @@ fun SftpBrowserScreen(
             confirmButton = {
                 TextButton(onClick = {
                     renameOverwriteConfirm = null
-                    renameEntry(entry, target)
+                    renameEntry(entry, target, overwrite = true)
                 }) { Text("Overwrite") }
             },
             dismissButton = { TextButton(onClick = { renameOverwriteConfirm = null }) { Text("Cancel") } },
