@@ -311,7 +311,7 @@ fun KeysScreen(
             onDismiss = { importing = false },
             onConfirm = { label, pem, passphrase, _, requireBiometric, _ ->
                 runCatching {
-                    val publicKeyLine = publicKeyLineOf(pem, passphrase, label)
+                    val publicKeyLine = withContext(Dispatchers.Default) { publicKeyLineOf(pem, passphrase, label) }
                     credentialVault.storePrivateKey(
                         pem,
                         passphrase,

@@ -52,7 +52,9 @@ import io.github.lordofpolls.shellwave.ui.design.BackTopBar
 import io.github.lordofpolls.shellwave.ui.design.LocalReadableInset
 import io.github.lordofpolls.shellwave.ui.design.PickerRow
 import io.github.lordofpolls.shellwave.ui.design.RadioRow
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /** How a previewed entry gets its mandatory HostEntity.credentialId - see this file's class doc. */
 internal enum class EntryCredentialChoice { EXISTING, PASSWORD, IMPORT_KEY, KEYBOARD_INTERACTIVE }
@@ -367,6 +369,7 @@ private fun ImportEntryCard(
     val activity = LocalActivity.current as FragmentActivity
     val scope = rememberCoroutineScope()
     var keyError by remember { mutableStateOf<String?>(null) }
+    var validating by remember { mutableStateOf(false) }
     val pickKeyFile =
         rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
             if (uri != null) {
@@ -545,16 +548,24 @@ private fun ImportEntryCard(
                     )
                     Button(
                         onClick = {
-                            runCatching {
-                                publicKeyLineOf(
-                                    state.importedPem,
-                                    state.importedPassphrase.ifBlank { null },
-                                    hostKeyLabel(state.parsed.alias))
+                            validating = true
+                            val pem = state.importedPem
+                            val passphrase = state.importedPassphrase
+                            scope.launch {
+                                val result = withContext(Dispatchers.Default) {
+                                    runCatching {
+                                        publicKeyLineOf(pem, passphrase.ifBlank { null }, hostKeyLabel(state.parsed.alias))
+                                    }
+                                }
+                                if (pem == state.importedPem && passphrase == state.importedPassphrase) {
+                                    result
+                                        .onSuccess { state.importedPublicKeyPreview = it; keyError = null }
+                                        .onFailure { keyError = it.message ?: "Could not parse key" }
+                                }
+                                validating = false
                             }
-                                .onSuccess { state.importedPublicKeyPreview = it; keyError = null }
-                                .onFailure { keyError = it.message ?: "Could not parse key" }
                         },
-                        enabled = state.importedPem.isNotBlank(),
+                        enabled = state.importedPem.isNotBlank() && !validating,
                     ) { Text("Validate key") }
                     state.importedPublicKeyPreview?.let {
                         Text(

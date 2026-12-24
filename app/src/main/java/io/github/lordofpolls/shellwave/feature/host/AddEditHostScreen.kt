@@ -301,6 +301,8 @@ fun AddEditHostScreen(
     var existingPublicKeyText by rememberFormState<String?>(existing?.id) { null }
 
     var generatedKey by remember { mutableStateOf<GeneratedKey?>(null) }
+    var generatingKey by remember { mutableStateOf(false) }
+    var validatingKey by remember { mutableStateOf(false) }
     var generateAlgorithm by rememberSaveable { mutableStateOf(GeneratedKeyAlgorithm.ED25519) }
 
     // A config import creates credentials with no sealed secret, and this is the screen that fills
@@ -903,8 +905,17 @@ fun AddEditHostScreen(
                             Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
                         }
                         Button(
-                            onClick = { showParsedKey(parseImportedKey()) },
-                            enabled = importedPem.isNotBlank(),
+                            onClick = {
+                                validatingKey = true
+                                val pem = importedPem
+                                val passphrase = importedPassphrase
+                                scope.launch {
+                                    val result = withContext(Dispatchers.Default) { parseImportedKey() }
+                                    if (pem == importedPem && passphrase == importedPassphrase) showParsedKey(result)
+                                    validatingKey = false
+                                }
+                            },
+                            enabled = importedPem.isNotBlank() && !validatingKey,
                         ) { Text("Validate key") }
                         // The parsed key line is machine truth; the "Parsed:" label in front of it is
                         // prose.
@@ -933,9 +944,24 @@ fun AddEditHostScreen(
                                 )
                             }
                         }
-                        Button(onClick = {
-                            generatedKey = generateKeyPair(generateAlgorithm, hostKeyLabel(label))
-                        }) { Text(if (generatedKey == null) "Generate key" else "Generate another") }
+                        Button(
+                            enabled = !generatingKey,
+                            onClick = {
+                                generatingKey = true
+                                val algorithm = generateAlgorithm
+                                val comment = hostKeyLabel(label)
+                                scope.launch {
+                                    try {
+                                        generatedKey =
+                                            withContext(Dispatchers.Default) { generateKeyPair(algorithm, comment) }
+                                    } catch (e: Exception) {
+                                        error = e.message ?: "Could not generate a key"
+                                    } finally {
+                                        generatingKey = false
+                                    }
+                                }
+                            },
+                        ) { Text(if (generatedKey == null) "Generate key" else "Generate another") }
                         generatedKey?.let { key ->
                             Text(
                                 "Next, add this public key to ~/.ssh/authorized_keys on the server, then save:",
@@ -1206,7 +1232,7 @@ fun AddEditHostScreen(
 
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     TextButton(onClick = ::leave) { Text("Cancel") }
-                    Button(onClick = ::save, enabled = canSave() && !saving) { Text("Save") }
+                    Button(onClick = ::save, enabled = canSave() && !saving && !generatingKey) { Text("Save") }
                 }
             }
         }
