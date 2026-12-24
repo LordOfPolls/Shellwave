@@ -21,6 +21,7 @@ import io.github.lordofpolls.shellwave.core.crypto.CredentialVault
 import io.github.lordofpolls.shellwave.core.db.dao.HostDao
 import io.github.lordofpolls.shellwave.core.db.dao.ScriptDao
 import io.github.lordofpolls.shellwave.core.db.dao.ScriptRunDao
+import io.github.lordofpolls.shellwave.core.db.dao.insertUnlessScriptDeleted
 import io.github.lordofpolls.shellwave.core.db.entities.ScriptRunEntity
 import io.github.lordofpolls.shellwave.core.util.substituteParams
 import io.github.lordofpolls.shellwave.feature.scripts.mark
@@ -242,7 +243,7 @@ class ScriptTriggerService : Service() {
                 stdout = stdout,
                 stderr = stderr,
             )
-        scriptRunDao.insert(entity)
+        scriptRunDao.insertUnlessScriptDeleted(entity)
 
         notifyOutcome(script.name, runOutcomeMessage(result.exitStatus, stdout, stderr))
     }

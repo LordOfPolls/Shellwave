@@ -11,6 +11,7 @@ import io.github.lordofpolls.shellwave.core.crypto.CredentialVault
 import io.github.lordofpolls.shellwave.core.crypto.isBiometricCancellation
 import io.github.lordofpolls.shellwave.core.db.dao.HostDao
 import io.github.lordofpolls.shellwave.core.db.dao.ScriptRunDao
+import io.github.lordofpolls.shellwave.core.db.dao.insertUnlessScriptDeleted
 import io.github.lordofpolls.shellwave.core.db.entities.ScriptEntity
 import io.github.lordofpolls.shellwave.core.db.entities.ScriptRunEntity
 import io.github.lordofpolls.shellwave.core.util.substituteParams
@@ -242,7 +243,7 @@ internal constructor(
             stdout = stdout,
             stderr = stderr
         )
-        val id = scriptRunDao.insert(entity)
+        val id = scriptRunDao.insertUnlessScriptDeleted(entity) ?: 0
         captureUiState = CaptureRunUiState(
             script.name,
             running = false,
