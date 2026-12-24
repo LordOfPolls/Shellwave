@@ -1,6 +1,5 @@
 package io.github.lordofpolls.shellwave.feature.session
 
-import android.content.Context
 import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -13,6 +12,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import io.github.lordofpolls.shellwave.ssh.SshConnection
+import java.io.OutputStream
 
 /**
  * One SAF picker away from a session log: whether a session is currently logging lives on
@@ -30,13 +30,17 @@ internal class SessionLoggingController {
         pendingTarget = connection
     }
 
-    /** The `CreateDocument` launcher's result; a null [destination] means the picker was cancelled. */
-    fun destinationPicked(context: Context, destination: Uri?) {
+    /** The `CreateDocument` launcher's result; a null [open] means the picker was cancelled. */
+    fun destinationPicked(open: (() -> OutputStream?)?, isLive: (SshConnection) -> Boolean) {
         val connection = pendingTarget
         pendingTarget = null
-        if (connection == null || destination == null) return
-        val out = runCatching { context.contentResolver.openOutputStream(destination, "wa") }
-            .getOrNull()
+        if (connection == null || open == null) return
+        // A reconnect replaces the connection, so the one the picker was opened for may be gone.
+        if (!isLive(connection)) {
+            error = "The session ended before the log could start. Nothing is being logged."
+            return
+        }
+        val out = runCatching(open).getOrNull()
         if (out == null) {
             error = "Couldn't open that file for logging."
             return
@@ -55,14 +59,17 @@ internal fun rememberSessionLoggingController(): SessionLoggingController =
 
 /** Owns the `CreateDocument` launcher [controller] needs, and the toast for a write failure. */
 @Composable
-internal fun SessionLoggingEffects(controller: SessionLoggingController) {
+internal fun SessionLoggingEffects(controller: SessionLoggingController, isLive: (SshConnection) -> Boolean) {
     val context = LocalContext.current
 
     val pending = controller.pendingTarget
     val createDocument =
         // "text/plain" makes SAF append .txt to the suggested name; octet-stream keeps ".log".
         rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
-            controller.destinationPicked(context, uri)
+            controller.destinationPicked(
+                uri?.let { { context.contentResolver.openOutputStream(it, "wa") } },
+                isLive,
+            )
         }
     LaunchedEffect(pending) {
         if (pending != null) createDocument.launch("shellwave-session.log")
