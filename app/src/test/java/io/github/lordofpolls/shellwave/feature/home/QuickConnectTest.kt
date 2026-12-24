@@ -78,10 +78,14 @@ class QuickConnectTest {
     }
 
     @Test
-    fun `an IPv6-shaped host splits on the last colon`() {
-        // lastIndexOf(':') is deliberate: a bracket-less IPv6 literal has colons of its own, so
-        // only the trailing one is treated as the port separator.
-        val result = parseQuickConnect("root@::1:22")
-        assertEquals(22, result?.port)
+    fun `a bare IPv6 literal is all host`() {
+        assertEquals(QuickConnectTarget("root", "fe80::1", 22), parseQuickConnect("fe80::1"))
+        assertEquals(QuickConnectTarget("alice", "2001:db8::22", 22), parseQuickConnect("alice@2001:db8::22"))
+    }
+
+    @Test
+    fun `a bracketed IPv6 literal can carry a port`() {
+        assertEquals(QuickConnectTarget("root", "[fe80::1]", 2222), parseQuickConnect("[fe80::1]:2222"))
+        assertEquals(QuickConnectTarget("root", "[fe80::1]", 22), parseQuickConnect("[fe80::1]"))
     }
 }

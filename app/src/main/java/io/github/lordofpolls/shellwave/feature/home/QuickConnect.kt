@@ -17,7 +17,8 @@ fun parseQuickConnect(text: String): QuickConnectTarget? {
     val rest = if (atIndex >= 0) trimmed.substring(atIndex + 1) else trimmed
     if (rest.isEmpty()) return null
 
-    val colonIndex = rest.lastIndexOf(':')
+    // A second colon means an IPv6 literal, which only carries a port in the [addr]:port form.
+    val colonIndex = rest.lastIndexOf(':').takeIf { it == rest.indexOf(':') || rest.getOrNull(it - 1) == ']' } ?: -1
     val host = if (colonIndex >= 0) rest.substring(0, colonIndex) else rest
     val port = if (colonIndex >= 0) rest.substring(colonIndex + 1).toIntOrNull()
         ?: DEFAULT_PORT else DEFAULT_PORT
