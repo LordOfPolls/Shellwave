@@ -531,6 +531,14 @@ class SessionManagerTest {
         assertEquals(0, forwards.hostQueries.get())
     }
 
+    @Test
+    fun forwardFailure_namesThePrivilegedPortLimit() {
+        val denied = java.net.BindException("bind failed: EACCES (Permission denied)")
+        assertEquals("Android doesn't allow apps to use ports below 1024", describeForwardFailure(denied, 80))
+        assertEquals("Port already in use", describeForwardFailure(denied, 8080))
+        assertEquals("Port already in use", describeForwardFailure(java.net.BindException("bind failed: EADDRINUSE"), 80))
+    }
+
     /** `reconnectNow` must not touch a session that's mid-connect or already connected. */
     @Test
     fun reconnectNow_noOpsWhileConnectingOrConnected() {

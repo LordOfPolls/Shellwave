@@ -65,10 +65,14 @@ private const val FALLBACK_ACCENT_ARGB = 0xFF4D7C0F.toInt()
  */
 internal const val LOOPBACK_ADDRESS = "127.0.0.1"
 
-/** `BindException` means "port already in use" - the common, expected failure. */
-private fun describeForwardFailure(e: Throwable): String =
-    if (e is java.net.BindException) "Port already in use" else e.message
-        ?: "Failed to start forward"
+/** `BindException` means "port already in use" - the common, expected failure - unless the port is privileged. */
+internal fun describeForwardFailure(e: Throwable, bindPort: Int): String =
+    when {
+        e !is java.net.BindException -> e.message ?: "Failed to start forward"
+        bindPort in 1..1023 && e.message?.contains("EACCES") == true ->
+            "Android doesn't allow apps to use ports below 1024"
+        else -> "Port already in use"
+    }
 
 internal const val AGENT_OFF_FOR_TAB =
     "Agent forwarding is off for this tab. Connect from the host list to forward again."
@@ -558,7 +562,7 @@ constructor(
                                     TunnelStatus(
                                         forward.id,
                                         TunnelState.FAILED,
-                                        describeForwardFailure(it)
+                                        describeForwardFailure(it, forward.bindPort)
                                     )
                                 },
                             ))
