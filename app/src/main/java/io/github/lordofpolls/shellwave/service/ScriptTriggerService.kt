@@ -57,8 +57,8 @@ private const val EXTRA_FROM_AUTOMATION = "io.github.lordofpolls.shellwave.extra
 private const val EXTRA_AUTH_TOKEN = "io.github.lordofpolls.shellwave.extra.AUTH_TOKEN"
 
 /**
- * `stopSelf(startId)` only stops the service for the most recently delivered startId, so a fast run
- * finishing after a slower one started used to tear down the shared scope and kill it.
+ * A fast run finishing after a slower one started used to tear down the shared scope and kill it,
+ * so only the last run to finish may stop the service.
  */
 class InFlightRunCounter {
     private val inFlight = AtomicInteger(0)
@@ -121,12 +121,16 @@ class ScriptTriggerService : Service() {
     private val scope = CoroutineScope(Dispatchers.Main.immediate + Job())
     private val inFlightRuns = InFlightRunCounter()
 
+    // stopSelf(latest) is ignored while a newer start is still queued for delivery; a bare stopSelf() drops it.
+    private var latestStartId = 0
+
     override fun onCreate() {
         super.onCreate()
         createNotificationChannel()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        latestStartId = startId
         val scriptId = intent?.getLongExtra(EXTRA_SCRIPT_ID, -1L) ?: -1L
         val fromAutomation = intent?.getBooleanExtra(EXTRA_FROM_AUTOMATION, false) ?: false
         // See EXTRA_AUTH_TOKEN's doc for why fromAutomation suppresses this even if somehow present.
@@ -144,14 +148,14 @@ class ScriptTriggerService : Service() {
         )
         if (scriptId < 0) {
             // Never counted, so stopping is only safe while nothing else is running.
-            if (inFlightRuns.isIdle()) stopSelf()
+            if (inFlightRuns.isIdle()) stopSelf(startId)
             return START_NOT_STICKY
         }
         inFlightRuns.runStarted()
         scope.launch {
             runTriggeredScript(scriptId, fromAutomation, trigger)
             if (inFlightRuns.runFinished()) {
-                stopSelf()
+                stopSelf(latestStartId)
             } else {
                 updateRunningNotification(null)
             }

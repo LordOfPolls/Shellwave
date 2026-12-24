@@ -17,6 +17,7 @@ internal class TriggerAuthStash(
 
     @Synchronized
     fun put(token: String, scriptId: Long, credentialId: Long, authMethod: AuthMethod) {
+        purgeExpired()
         val key = key(token, credentialId)
         val existing = entries[key]
         if (existing != null && existing.scriptId == scriptId && now() < existing.expiresAt) {

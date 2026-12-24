@@ -42,21 +42,30 @@ class WidgetTrampolineActivity : FragmentActivity() {
     }
 
     private suspend fun runTrampoline(scriptId: Long) {
+        val trigger = CredentialVault.TriggerAuth(scriptId, UUID.randomUUID().toString())
+        val stashed = mutableListOf<Long>()
+        suspend fun stash(credentialId: Long) {
+            credentialVault.resolveAndStash(trigger, credentialId, this)
+            stashed += credentialId
+        }
+        // Stashed secrets are single-use, so reading them back is what drops them.
+        suspend fun discardStashed() = stashed.forEach {
+            runCatching { credentialVault.resolve(it, activity = null, trigger = trigger) }
+        }
         try {
             val script = scriptDao.getById(scriptId) ?: error("script not found")
             backgroundTriggerRefusal(script, fromAutomation = false)?.let { error(it) }
             val hostId = script.targetHostId ?: error("no target host")
             val host = hostDao.getById(hostId) ?: error("host not found")
 
-            val trigger = CredentialVault.TriggerAuth(scriptId, UUID.randomUUID().toString())
-            credentialVault.resolveAndStash(trigger, host.credentialId, this)
-            resolveProxyChain(host, hostDao).forEach { hop ->
-                credentialVault.resolveAndStash(trigger, hop.credentialId, this)
-            }
+            stash(host.credentialId)
+            resolveProxyChain(host, hostDao).forEach { stash(it.credentialId) }
             ScriptTriggerService.startFromTrampoline(this, scriptId, trigger.token)
         } catch (e: CancellationException) {
+            discardStashed()
             throw e
         } catch (e: Exception) {
+            discardStashed()
             if (!e.isBiometricCancellation()) ScriptTriggerService.start(this, scriptId)
         }
     }

@@ -89,6 +89,17 @@ class TriggerAuthStashTest {
     }
 
     @Test
+    fun `expiry - a put drops other tokens' stale entries`() {
+        stash.put("abandoned", scriptId = 1, credentialId = 10, authMethod = auth)
+        clock += 1_000L
+
+        stash.put("token", scriptId = 1, credentialId = 10, authMethod = auth)
+
+        clock = 0L
+        assertNull(stash.take("abandoned", scriptId = 1, credentialId = 10))
+    }
+
+    @Test
     fun `shared credential - a second put for the same key adds a use instead of overwriting`() {
         // Target and jump host can share one saved credential, so the trampoline stashes twice.
         stash.put("token", scriptId = 1, credentialId = 10, authMethod = auth)
