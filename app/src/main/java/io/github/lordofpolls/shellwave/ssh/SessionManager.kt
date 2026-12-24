@@ -379,6 +379,8 @@ constructor(
      */
     fun closeSession(id: Long) {
         val entry = entries.remove(id) ?: return
+        // An attempt still unwinding must not promote itself or auto-start forwards.
+        synchronized(entry) { entry.generation.incrementAndGet() }
         sessionAlerts.forget(id)
         entry.backoffJob?.cancel()
         entry.lastEmulator = null
@@ -577,6 +579,7 @@ constructor(
     // Reasoned from the code, not reproduced: hitting the window needs sub-millisecond timing that
     // typing `exit` into a connected shell doesn't exercise. myGeneration is snapshotted before
     // connect(); handleDisconnected() bumps it, so the promotion only lands if nothing intervened.
+    // Both sides hold the entry lock across bump/check and status write, or a drop could land between.
     private suspend fun attemptConnect(entry: Entry, autoRetry: Boolean = false) {
         val size = entry.lastSize ?: return
         val spec = entry.spec
@@ -654,17 +657,19 @@ constructor(
                 agentKeys = entry.agentKeys,
                 onProgress = { hop, step -> reportProgress(entry, myGeneration, hop, step) },
             )
-            if (entry.generation.get() == myGeneration) {
-                entry.status = SessionStatus.CONNECTED
-                entry.connectedOnce = true
-                entry.error = null
-                // Same generation guard as the status write it accompanies: a stale attempt that
-                // loses the CONNECTED race must not leave a connect instant behind either, or a
-                // dead session would show a running clock.
-                entry.connectedAtElapsedRealtime = SystemClock.elapsedRealtime()
-                entry.lastEmulator = null
-                // No-ops unless this session was reported dropped, so a first connect stays quiet.
-                sessionAlerts.reconnected(entry.id, entry.label)
+            synchronized(entry) {
+                if (entry.generation.get() == myGeneration) {
+                    entry.status = SessionStatus.CONNECTED
+                    entry.connectedOnce = true
+                    entry.error = null
+                    // Same generation guard as the status write it accompanies: a stale attempt that
+                    // loses the CONNECTED race must not leave a connect instant behind either, or a
+                    // dead session would show a running clock.
+                    entry.connectedAtElapsedRealtime = SystemClock.elapsedRealtime()
+                    entry.lastEmulator = null
+                    // No-ops unless this session was reported dropped, so a first connect stays quiet.
+                    sessionAlerts.reconnected(entry.id, entry.label)
+                }
             }
             // Auto-start runs on every successful (re)connect, including a reconnect after a drop.
             // Guarded like the CONNECTED promotion above: a generation bump means a newer attempt
@@ -688,18 +693,20 @@ constructor(
         } catch (e: Exception) {
             val droppedKeys = !entry.connectedOnce && entry.agentKeys.isNotEmpty()
             if (droppedKeys) entry.agentKeys = emptyList()
-            if (entry.generation.get() == myGeneration) {
-                entry.noAutoRetry = needsUserAction(e)
-                // Auto-retries go straight back to RECONNECTING so the UI never shows the failure
-                // between two attempts. A failure that isn't retried is FAILED.
-                entry.status =
-                    if (autoRetry && !entry.noAutoRetry) SessionStatus.RECONNECTING else SessionStatus.FAILED
-                entry.failure = connectFailureInfo(e, spec, entry.progress).let {
-                    if (droppedKeys) it.copy(body = it.body + "\n$AGENT_OFF_FOR_TAB") else it
+            synchronized(entry) {
+                if (entry.generation.get() == myGeneration) {
+                    entry.noAutoRetry = needsUserAction(e)
+                    // Auto-retries go straight back to RECONNECTING so the UI never shows the failure
+                    // between two attempts. A failure that isn't retried is FAILED.
+                    entry.status =
+                        if (autoRetry && !entry.noAutoRetry) SessionStatus.RECONNECTING else SessionStatus.FAILED
+                    entry.failure = connectFailureInfo(e, spec, entry.progress).let {
+                        if (droppedKeys) it.copy(body = it.body + "\n$AGENT_OFF_FOR_TAB") else it
+                    }
+                    // On the error line the user is reading: a notice here can sit behind the keyboard.
+                    entry.error = describeConnectFailure(e, spec, entry.progress) +
+                            if (droppedKeys) "\n$AGENT_OFF_FOR_TAB" else ""
                 }
-                // On the error line the user is reading: a notice here can sit behind the keyboard.
-                entry.error = describeConnectFailure(e, spec, entry.progress) +
-                        if (droppedKeys) "\n$AGENT_OFF_FOR_TAB" else ""
             }
         } finally {
             // The attempt is over one way or another - see HostVerificationGate's class doc.
@@ -735,27 +742,30 @@ constructor(
 
     private fun handleDisconnected(id: Long, clean: Boolean) {
         val entry = entries[id] ?: return
-        entry.generation.incrementAndGet() // invalidate any attemptConnect() still unwinding for this connection - see its comment
         // Release every bound local port the moment a drop is detected, rather than waiting for
         // reconnectWithBackoff()'s own disconnect() before its first retry - otherwise the port
         // stays occupied and the next start fails. A local forward's ServerSocket is independent of
         // the now-dead ssh transport, so nothing else would close it in the meantime.
         entry.connection.stopAllForwards()
-        entry.tunnels = emptyMap()
-        // Not connected any more, so there is no uptime to show: see SessionSummary
-        // .connectedAtElapsedRealtime. attemptConnect() clears this too, but a drop that never gets
-        // as far as a retry (a clean exit) has no attemptConnect() coming.
-        entry.connectedAtElapsedRealtime = null
-        if (clean) {
-            entry.status = SessionStatus.DISCONNECTED
-            entry.error = null
-            sessionAlerts.forget(id)
-            publish()
-        } else {
-            entry.status = SessionStatus.RECONNECTING
-            entry.error = "Connection lost - reconnecting"
-            sessionAlerts.dropped(id, entry.label)
-            publish()
+        synchronized(entry) {
+            entry.generation.incrementAndGet() // invalidate any attemptConnect() still unwinding for this connection - see its comment
+            entry.tunnels = emptyMap()
+            // Not connected any more, so there is no uptime to show: see SessionSummary
+            // .connectedAtElapsedRealtime. attemptConnect() clears this too, but a drop that never gets
+            // as far as a retry (a clean exit) has no attemptConnect() coming.
+            entry.connectedAtElapsedRealtime = null
+            if (clean) {
+                entry.status = SessionStatus.DISCONNECTED
+                entry.error = null
+                sessionAlerts.forget(id)
+            } else {
+                entry.status = SessionStatus.RECONNECTING
+                entry.error = "Connection lost - reconnecting"
+                sessionAlerts.dropped(id, entry.label)
+            }
+        }
+        publish()
+        if (!clean) {
             // Cancel any backoff loop already in flight before starting a new one. Without this, a
             // connection that drops again mid-reconnect fires this path a second time while the
             // first loop is still retrying, and nothing else deduplicates the two.

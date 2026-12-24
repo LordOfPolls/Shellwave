@@ -65,7 +65,8 @@ private class NoopSessionAlerts(
     val notices: MutableList<String> = mutableListOf(),
 ) : SessionAlerts(context) {
     override fun dropped(sessionId: Long, label: String) = Unit
-    override fun reconnected(sessionId: Long, label: String) = Unit
+    var onReconnected: () -> Unit = {}
+    override fun reconnected(sessionId: Long, label: String) = onReconnected()
     override fun forget(sessionId: Long) = Unit
     override fun notice(sessionId: Long, label: String, message: String) {
         notices += message
@@ -135,7 +136,11 @@ private class FakeColorSchemeDao : ColorSchemeDao {
 }
 
 private class FakePortForwardDao : PortForwardDao {
-    override suspend fun getForHost(hostId: Long): List<PortForwardEntity> = emptyList()
+    val hostQueries = AtomicInteger(0)
+    override suspend fun getForHost(hostId: Long): List<PortForwardEntity> {
+        hostQueries.incrementAndGet()
+        return emptyList()
+    }
     override fun observeForHost(hostId: Long): Flow<List<PortForwardEntity>> = TODO("not used")
     override suspend fun insert(forward: PortForwardEntity): Long = TODO("not used")
     override suspend fun update(forward: PortForwardEntity) = TODO("not used")
@@ -224,17 +229,22 @@ class SessionManagerTest {
 
     private val notices = CopyOnWriteArrayList<String>()
 
-    private fun newManager(tempDir: File, hostDao: EmptyHostDao = EmptyHostDao()): SessionManager {
+    private fun newManager(
+        tempDir: File,
+        hostDao: EmptyHostDao = EmptyHostDao(),
+        onReconnected: () -> Unit = {},
+        portForwardDao: FakePortForwardDao = FakePortForwardDao(),
+    ): SessionManager {
         val context = FakeContext(tempDir)
         return SessionManager(
             context,
             hostDao,
             FakeTerminalProfileDao(),
             FakeColorSchemeDao(),
-            FakePortForwardDao(),
+            portForwardDao,
             HostVerificationGate(),
             KeyboardInteractiveGate(),
-            NoopSessionAlerts(context, notices),
+            NoopSessionAlerts(context, notices).also { it.onReconnected = onReconnected },
         )
     }
 
@@ -440,6 +450,85 @@ class SessionManagerTest {
             SessionStatus.CONNECTED,
             summaryOf(manager, id).status,
         )
+    }
+
+    /** The CONNECTED promotion holds the entry lock, so a drop cannot land between its check and its writes. */
+    @Test
+    fun drop_cannotInterleaveWithTheConnectedPromotion() {
+        val tempDir = createTempDir()
+        lateinit var manager: SessionManager
+        var id = 0L
+        var dropBlocked: Boolean? = null
+        var drop: Thread? = null
+        manager = newManager(tempDir, onReconnected = {
+            drop = Thread { handleDisconnected(manager, id, clean = true) }.apply { start(); join(500) }
+            dropBlocked = drop!!.isAlive
+        })
+        manager.connectionFactory = { _ ->
+            FakeSshConnection(CoroutineScope(SupervisorJob() + Dispatchers.Default), FakeContext(tempDir))
+                .apply { connectGate.complete(Unit) }
+        }
+        id = manager.openSession(spec())
+        manager.beginConnectIfNeeded(id, 80, 24, 8, 16)
+        waitUntil(message = "timed out waiting for the promotion") { dropBlocked != null }
+        drop!!.join(5_000)
+
+        assertEquals(true, dropBlocked)
+        assertEquals(SessionStatus.DISCONNECTED, summaryOf(manager, id).status)
+    }
+
+    /** A drop arriving while a stale attempt is still writing its failure must win. */
+    @Test
+    fun drop_duringTheFailureWriteIsNotOverwritten() {
+        val tempDir = createTempDir()
+        val manager = newManager(tempDir)
+        lateinit var fake: FakeSshConnection
+        manager.connectionFactory = { _ ->
+            FakeSshConnection(CoroutineScope(SupervisorJob() + Dispatchers.Default), FakeContext(tempDir)).also { fake = it }
+        }
+        val id = manager.openSession(spec())
+        manager.beginConnectIfNeeded(id, 80, 24, 8, 16)
+        waitUntil(message = "timed out waiting for connect()") { fake.connectStarted }
+
+        var drop: Thread? = null
+        fake.connectError = object : java.io.IOException() {
+            // Read while the failure is being written.
+            override val message: String
+                get() {
+                    if (drop == null) {
+                        drop = Thread { handleDisconnected(manager, id, clean = true) }.apply { start(); join(500) }
+                    }
+                    return "boom"
+                }
+        }
+        fake.connectGate.complete(Unit)
+        waitUntil(message = "timed out waiting for the drop") { drop?.isAlive == false }
+        Thread.sleep(100)
+
+        assertEquals(SessionStatus.DISCONNECTED, summaryOf(manager, id).status)
+        assertNull(summaryOf(manager, id).error)
+    }
+
+    @Test
+    fun closeSession_stopsAStillRunningAttemptFromStartingForwards() {
+        val tempDir = createTempDir()
+        val hostDao = EmptyHostDao()
+        val forwards = FakePortForwardDao()
+        val manager = newManager(tempDir, hostDao, portForwardDao = forwards)
+        lateinit var fake: FakeSshConnection
+        manager.connectionFactory = { _ ->
+            FakeSshConnection(CoroutineScope(SupervisorJob() + Dispatchers.Default), FakeContext(tempDir)).also { fake = it }
+        }
+        val id = manager.openSession(spec().copy(hostId = 1L))
+        manager.beginConnectIfNeeded(id, 80, 24, 8, 16)
+        waitUntil(message = "timed out waiting for connect()") { fake.connectStarted }
+
+        manager.closeSession(id)
+        fake.connectGate.complete(Unit)
+        // Stamped after the auto-start step, so the attempt is past it.
+        waitUntil(message = "timed out waiting for the attempt to finish") { hostDao.touchCalls.get() == 1 }
+
+        assertEquals(0, forwards.hostQueries.get())
     }
 
     /** `reconnectNow` must not touch a session that's mid-connect or already connected. */
