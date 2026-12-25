@@ -9,12 +9,12 @@ import io.github.lordofpolls.shellwave.ssh.SftpOp
 import io.github.lordofpolls.shellwave.ssh.SshConnection
 import io.github.lordofpolls.shellwave.ssh.describeSftpFailure
 import io.github.lordofpolls.shellwave.ssh.expandTildeForSftp
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
@@ -25,7 +25,11 @@ import java.io.File
 import javax.inject.Inject
 import javax.inject.Singleton
 
-internal data class PendingDownload(val connection: SshConnection, val remotePath: String)
+internal data class PendingDownload(
+    val connection: SshConnection,
+    val remotePath: String,
+    val requestedAt: Long = System.currentTimeMillis(),
+)
 
 internal data class PendingBatchDownload(
     val connection: SshConnection,
@@ -71,6 +75,24 @@ internal suspend fun resolveUploadTarget(
     if (!isDirectory) return Result.success(UploadTarget(path, pathExists))
     val child = remoteChildPath(path, sourceName)
     return exists(child).map { UploadTarget(child, it) }
+}
+
+/**
+ * Whether the save picker made this file, as opposed to the user choosing one they already had: it
+ * returns either without saying which. Anything unknown counts as theirs. Compared in whole seconds,
+ * all that some providers keep.
+ */
+internal fun isMadeByPicker(size: Long?, lastModified: Long?, requestedAt: Long): Boolean =
+    size == 0L && lastModified != null && lastModified / 1000 >= requestedAt / 1000
+
+/** Runs [delete] when [download] fails or is cancelled, so no partial or empty file is left looking finished. */
+internal suspend fun <T> deletingUnfinished(delete: () -> Unit, download: suspend () -> Result<T>): Result<T> {
+    var finished = false
+    try {
+        return download().also { finished = it.isSuccess }
+    } finally {
+        if (!finished) withContext(NonCancellable + Dispatchers.IO) { delete() }
+    }
 }
 
 private val NOT_A_DIRECTORY = setOf(StatusCode.FAILURE, StatusCode.NOT_A_DIRECTORY, StatusCode.NO_SUCH_PATH)
@@ -184,27 +206,25 @@ internal class FileTransferController internal constructor(private val scope: Co
                 var downloaded = 0
                 val failures = mutableListOf<String>()
                 for (remotePath in pending.remotePaths) {
+                    ensureActive()
                     val label = remotePath.substringAfterLast('/').ifEmpty { remotePath }
                     _progress.value = TransferProgress(label, 0L, null)
-                    val target = withContext(Dispatchers.IO) { createTarget(tree, label) }
+                    // Not cancellable: a cancel in here would lose the new file's Uri, and with it the delete.
+                    val target = withContext(NonCancellable + Dispatchers.IO) { createTarget(tree, label) }
                     if (target == null) {
                         failures += "$label (couldn't create the file)"
                         continue
                     }
                     val outcome =
-                        try {
+                        deletingUnfinished({ deleteTarget(target) }) {
                             pending.connection.downloadFile(remotePath, target) { transferred, total ->
                                 _progress.value = TransferProgress(label, transferred, total.takeIf { it >= 0 })
                             }
-                        } catch (e: CancellationException) {
-                            withContext(NonCancellable + Dispatchers.IO) { deleteTarget(target) }
-                            throw e
                         }
                     outcome.fold(
                         onSuccess = { downloaded++ },
                         onFailure = { e ->
                             failures += "$label (${describeSftpFailure(e, SftpOp.Download, remotePath).removeSuffix(".")})"
-                            withContext(Dispatchers.IO) { deleteTarget(target) }
                         },
                     )
                 }
@@ -235,8 +255,15 @@ internal class FileTransferController internal constructor(private val scope: Co
      * not prompt before returning an existing file's `Uri`. A null [destination] means the picker was
      * cancelled: nothing written, nothing reported. [pendingDownload] is discarded either way, so a
      * fresh tap starts over instead of re-showing a stale confirmation.
+     *
+     * [deleteUnfinished] is null unless the picker is known to have made a new file: one the user
+     * already had is never deleted.
      */
-    fun downloadDestinationPicked(destination: Uri?, alreadyHasContent: Boolean = false) {
+    fun downloadDestinationPicked(
+        destination: Uri?,
+        alreadyHasContent: Boolean = false,
+        deleteUnfinished: (() -> Unit)? = null,
+    ) {
         if (pendingDownload == null && destination != null) {
             error = "$RESTARTED downloaded. The new file may be empty."
             return
@@ -248,7 +275,7 @@ internal class FileTransferController internal constructor(private val scope: Co
         val pending = pendingDownload
         pendingDownload = null
         if (pending == null || destination == null) return
-        startDownload(pending.connection, pending.remotePath, destination)
+        startDownload(pending.connection, pending.remotePath, destination, deleteUnfinished = deleteUnfinished)
     }
 
     fun confirmLocalOverwrite() {
@@ -331,8 +358,12 @@ internal class FileTransferController internal constructor(private val scope: Co
         remotePath: String,
         destination: Uri,
         openWhenDone: File? = null,
+        deleteUnfinished: (() -> Unit)? = null,
     ) {
-        if (refuseWhileBusy()) return
+        if (refuseWhileBusy()) {
+            deleteUnfinished?.let { scope.launch(Dispatchers.IO) { it() } }
+            return
+        }
         val label = remotePath.substringAfterLast('/').ifEmpty { remotePath }
         activeConnection = connection
         cancelledByUser = false
@@ -340,9 +371,11 @@ internal class FileTransferController internal constructor(private val scope: Co
         activeJob =
             scope.launch {
                 val outcome =
-                    connection.downloadFile(remotePath, destination) { transferred, total ->
-                        _progress.value =
-                            TransferProgress(label, transferred, total.takeIf { it >= 0 })
+                    deletingUnfinished({ deleteUnfinished?.invoke() }) {
+                        connection.downloadFile(remotePath, destination) { transferred, total ->
+                            _progress.value =
+                                TransferProgress(label, transferred, total.takeIf { it >= 0 })
+                        }
                     }
                 if (openWhenDone != null && outcome.isSuccess && !cancelledByUser) {
                     _progress.value = null
@@ -355,8 +388,10 @@ internal class FileTransferController internal constructor(private val scope: Co
     }
 
     private fun refuseWhileBusy(): Boolean {
-        if (_progress.value == null) return false
-        error = "Another transfer is still running. Try again when it finishes."
+        // A cancelled job can still be writing, and deletes its file when it ends: a retry onto the
+        // same file must wait for that.
+        if (_progress.value == null && activeJob?.isCompleted != false) return false
+        error = "Another transfer is still running or stopping. Try again in a moment, or disconnect that session."
         return true
     }
 
@@ -412,9 +447,10 @@ internal class FileTransferController internal constructor(private val scope: Co
         cancelledByUser = true
         activeConnection?.cancelActiveTransfer()
         activeJob?.cancel()
-        activeJob = null
         activeConnection = null
         _progress.value = null
+        // The copy can report once more before it notices the cancel.
+        activeJob?.invokeOnCompletion { _progress.value = null }
     }
 
     fun takeReadyToOpen(): File? = readyToOpen.also { readyToOpen = null }

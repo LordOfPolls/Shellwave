@@ -67,9 +67,21 @@ internal fun FileTransferDialogs(
     // itself before the controller decides whether to write or confirm.
     val createDocument =
         rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("*/*")) { uri ->
+            // The download outlives this Activity, so its callback must not hold it.
+            val appContext = context.applicationContext
+            val size = uri?.let { existingSize(context, it) }
+            val requestedAt = controller.pendingDownload?.requestedAt
             controller.downloadDestinationPicked(
                 uri,
-                alreadyHasContent = uri != null && existingUriHasContent(context, uri)
+                alreadyHasContent = size != null && size > 0,
+                deleteUnfinished = if (
+                    uri != null && requestedAt != null &&
+                    isMadeByPicker(size, lastModified(context, uri), requestedAt)
+                ) {
+                    { deleteDocument(appContext, uri) }
+                } else {
+                    null
+                },
             )
         }
     val openTree =
@@ -79,7 +91,7 @@ internal fun FileTransferDialogs(
             controller.batchDestinationPicked(
                 tree,
                 createTarget = { treeUri, name -> createDocumentIn(appContext, treeUri, name) },
-                deleteTarget = { uri -> runCatching { DocumentsContract.deleteDocument(appContext.contentResolver, uri) } },
+                deleteTarget = { uri -> deleteDocument(appContext, uri) },
             )
         }
 
@@ -286,16 +298,26 @@ private fun displayNameForUpload(context: Context, uri: Uri): String =
  * `getOutputStream("wt")` call, so the original content is still intact when this reads
  * [OpenableColumns.SIZE].
  *
- * A provider that doesn't report a size is treated as "no existing content" - erring the other way
- * would block every legitimately-new file a picky provider happens not to size-report.
+ * Null when the provider doesn't report a size. That must not ask to overwrite, which would block
+ * every new file from such a provider.
  */
-private fun existingUriHasContent(context: Context, uri: Uri): Boolean =
+private fun existingSize(context: Context, uri: Uri): Long? =
     runCatching {
         context.contentResolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)
             ?.use { cursor ->
-                cursor.moveToFirst() && !cursor.isNull(0) && cursor.getLong(0) > 0
+                if (cursor.moveToFirst() && !cursor.isNull(0)) cursor.getLong(0) else null
             }
-    }.getOrNull() ?: false
+    }.getOrNull()
+
+private fun lastModified(context: Context, uri: Uri): Long? =
+    runCatching {
+        context.contentResolver.query(uri, arrayOf(DocumentsContract.Document.COLUMN_LAST_MODIFIED), null, null, null)
+            ?.use { cursor -> if (cursor.moveToFirst() && !cursor.isNull(0)) cursor.getLong(0) else null }
+    }.getOrNull()
+
+private fun deleteDocument(context: Context, uri: Uri) {
+    runCatching { DocumentsContract.deleteDocument(context.contentResolver, uri) }
+}
 
 private fun createDocumentIn(context: Context, tree: Uri, name: String): Uri? =
     runCatching {
