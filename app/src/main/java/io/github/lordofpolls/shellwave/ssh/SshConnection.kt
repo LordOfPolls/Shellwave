@@ -115,9 +115,11 @@ open class SshConnection(
     // Owns `ssh` and every jump client connect() dials, so disconnect() also stops a connect() still
     // in flight.
     private val chain = ProxyChain()
-    private var allowLegacyAlgorithms = false
-    // Lazy because the algorithm lists are fixed at construction and only connect() knows the switch.
-    private val ssh by lazy { newSshClient(chain, allowLegacyAlgorithms) }
+    // Not built until connect(), which alone knows the legacy switch: the algorithm lists are fixed at
+    // construction. IOException so that anything arriving earlier fails the way a dropped session does.
+    @Volatile
+    private var client: SSHClient? = null
+    private val ssh: SSHClient get() = client ?: throw IOException("Not connected")
     private var session: Session? = null
     @Volatile
     private var shell: Session.Shell? = null
@@ -258,6 +260,11 @@ open class SshConnection(
             }
         }
 
+    /** For connect(), and for tests that forward without a server. */
+    internal fun createClient(allowLegacyAlgorithms: Boolean) {
+        client = newSshClient(chain, allowLegacyAlgorithms)
+    }
+
     /**
      * Connect, verify the host key, authenticate, allocate a PTY and start a shell. Suspends until the
      * shell is ready. [hostKeyVerifier] has no default, because there is no accept-all fallback
@@ -293,11 +300,11 @@ open class SshConnection(
         transcriptRows: Int? = null,
         hops: List<ProxyHop> = emptyList(),
         agentKeys: List<AgentKey> = emptyList(),
-        allowLegacyAlgorithms: Boolean = false,
+        allowLegacyAlgorithms: Boolean,
         onProgress: (hop: Int, step: ConnectStep) -> Unit = { _, _ -> },
     ) {
         cursorStyleOverride = cursorStyle
-        this.allowLegacyAlgorithms = allowLegacyAlgorithms
+        createClient(allowLegacyAlgorithms)
         withContext(Dispatchers.IO) {
             // Connect + authenticate is shared with ScriptRunner's headless capture. Everything
             // below (PTY, shell, reader loop) is interactive-only.

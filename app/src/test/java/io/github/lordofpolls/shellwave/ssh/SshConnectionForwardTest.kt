@@ -19,7 +19,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.TimeUnit
 
-/** The client is never connected: binding and accepting need no server. */
+/** The client is created but never connected: binding and accepting need no server. */
 class SshConnectionForwardTest {
     private val stopped = CountDownLatch(1)
     private var stopError: String? = "not stopped"
@@ -31,6 +31,10 @@ class SshConnectionForwardTest {
             stopped.countDown()
         },
     )
+
+    init {
+        connection.createClient(allowLegacyAlgorithms = false)
+    }
 
     private fun freePort() = ServerSocket(0).use { it.localPort }
 
@@ -48,6 +52,17 @@ class SshConnectionForwardTest {
         val dynamic = freePort()
         assertTrue(connection.startDynamicForward(2, "127.0.0.1", dynamic).isFailure)
         assertFree(dynamic)
+    }
+
+    @Test
+    fun `use before connect fails as not connected and disconnect stays safe`() = runBlocking {
+        val early = SshConnection(CoroutineScope(Dispatchers.IO), ContextWrapper(null))
+
+        assertEquals("Not connected", early.listRemoteDirectory("/").exceptionOrNull()?.message)
+        val port = freePort()
+        assertTrue(early.startLocalForward(1, "127.0.0.1", port, "h", 1).isFailure)
+        assertFree(port)
+        early.disconnect()
     }
 
     @Test
