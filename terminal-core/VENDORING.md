@@ -9,9 +9,9 @@
   Apache-2.0, but is distributed by termux-app under the repository's overall GPLv3 licence).
   This project vendors it under GPLv3 per the plan's licensing decision.
 - **Vendored into:** `terminal-core/src/main/java/com/termux/terminal/` (package kept as
-  `com.termux.terminal`, unchanged, so the files stay a mergeable diff against upstream)
+  `com.termux.terminal`, unchanged)
 
-## Files vendored byte-identical (no edits)
+## Files vendored without code changes
 
 The plan named exactly these ten:
 
@@ -26,8 +26,13 @@ The plan named exactly these ten:
 - `TerminalOutput.java`
 - `ByteQueue.java`
 
-Verified with `diff -q` against the upstream checkout — all ten are byte-for-byte identical
-to upstream at the commit above.
+None of the ten is byte-identical to upstream. They were reformatted when they were vendored:
+comments rewrapped, long lines and tables split, and some members and imports reordered. With
+comments and whitespace stripped, each file holds exactly the same tokens as upstream at the
+commit above, so there are no code edits.
+
+Upstream changes won't apply cleanly as a patch. Reformat upstream the same way first, or
+compare with whitespace and ordering ignored.
 
 ## Files added beyond the plan's list (required to compile)
 
@@ -66,6 +71,6 @@ drive the emulator from an SSH stream instead). Confirmed there is no NDK, no
 
 `terminal-core/build.gradle.kts` is a plain `com.android.library` Java module (no Kotlin plugin
 applied), namespace `com.termux.terminal` — matching the vendored source package rather than the
-app's `io.github.lordofpolls.shellwave` namespace, since these files are kept as an unmodified,
-mergeable copy of upstream. Only dependency is `androidx.annotation:annotation`, matching what
+app's `io.github.lordofpolls.shellwave` namespace, since these files are kept as a copy of
+upstream with no engine code changes. Only dependency is `androidx.annotation:annotation`, matching what
 upstream's own `terminal-emulator/build.gradle` depends on.
