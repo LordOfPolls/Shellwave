@@ -15,7 +15,7 @@ else
     changed=$(git diff --no-renames --name-only "$base"...HEAD)
 fi
 
-if grep -q '^terminal-core/' <<<"$changed"; then
+if grep -qP '^terminal-core/(?!VENDORING\.md$)' <<<"$changed"; then
     echo "terminal-core/ is vendored Termux and must not be modified" >&2
     exit 1
 fi

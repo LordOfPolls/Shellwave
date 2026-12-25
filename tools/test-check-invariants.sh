@@ -27,6 +27,14 @@ check "staged terminal-core change" 1 --cached
 git reset -q
 git checkout -q -- terminal-core/x
 
+echo y > terminal-core/VENDORING.md && git add terminal-core/VENDORING.md
+check "staged VENDORING.md change" 0 --cached
+echo y >> terminal-core/x && git add terminal-core/x
+check "VENDORING.md alongside an engine change" 1 --cached
+git reset -q
+rm terminal-core/VENDORING.md
+git checkout -q -- terminal-core/x
+
 echo 'db.fallbackToDestructiveMigration() // `fallbackToDestructiveMigration`' > app/src/main/java/A.kt
 git add app/src/main/java/A.kt
 check "banned API, backtick-escaped comment" 1 --cached
