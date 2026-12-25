@@ -27,7 +27,7 @@ Work against the `foss` flavour unless your change is about billing.
 `play` adds Play Billing and nothing else.
 
 ```sh
-./gradlew testFossDebugUnitTest lintFossDebug
+./gradlew testFossDebugUnitTest lintFossDebug compileFossDebugAndroidTestKotlin compilePlayDebugKotlin
 ```
 
 This is what CI runs. It has to pass before you open the PR.
