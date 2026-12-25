@@ -8,6 +8,7 @@ import androidx.compose.runtime.setValue
 import io.github.lordofpolls.shellwave.ssh.SftpOp
 import io.github.lordofpolls.shellwave.ssh.SshConnection
 import io.github.lordofpolls.shellwave.ssh.describeSftpFailure
+import io.github.lordofpolls.shellwave.ssh.expandTildeForSftp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -18,6 +19,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import net.schmizz.sshj.sftp.Response.StatusCode
+import net.schmizz.sshj.sftp.SFTPException
 import java.io.File
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -49,6 +52,29 @@ internal data class TransferUiResult(val label: String, val success: Boolean, va
 
 internal data class OverwriteRequest(val pending: PendingUpload, val remotePath: String)
 
+internal data class UploadTarget(val path: String, val exists: Boolean)
+
+/** An upload aimed at a directory lands inside it, one that can't be listed included. */
+internal suspend fun resolveUploadTarget(
+    typed: String,
+    sourceName: String,
+    exists: suspend (String) -> Result<Boolean>,
+): Result<UploadTarget> {
+    val path = expandTildeForSftp(typed)
+    val pathExists = exists(path).getOrElse { return Result.failure(it) }
+    // Only a directory has a "." entry. Any error but these says nothing about which it is, and taking
+    // it for a file would ask to replace the directory, then overwrite something inside it.
+    val isDirectory = pathExists && exists("${path.trimEnd('/')}/.").getOrElse { e ->
+        if ((e as? SFTPException)?.statusCode !in NOT_A_DIRECTORY) return Result.failure(e)
+        false
+    }
+    if (!isDirectory) return Result.success(UploadTarget(path, pathExists))
+    val child = remoteChildPath(path, sourceName)
+    return exists(child).map { UploadTarget(child, it) }
+}
+
+private val NOT_A_DIRECTORY = setOf(StatusCode.FAILURE, StatusCode.NOT_A_DIRECTORY, StatusCode.NO_SUCH_PATH)
+
 private const val RESTARTED = "Shellwave restarted while the picker was open, so nothing was"
 
 /**
@@ -77,7 +103,7 @@ internal class FileTransferController internal constructor(private val scope: Co
     var downloadPathPrompt by mutableStateOf<SshConnection?>(null)
         private set
 
-    /** [FileTransferDialogs] reacts to this becoming non-null by launching the `CreateDocument` picker, then reports back via [downloadDestinationPicked]. */
+    /** [FileTransferDialogs] launches the `CreateDocument` picker for this on each [picker] request, then reports back via [downloadDestinationPicked]. */
     var pendingDownload by mutableStateOf<PendingDownload?>(null)
         private set
 
@@ -106,7 +132,6 @@ internal class FileTransferController internal constructor(private val scope: Co
     var error by mutableStateOf<String?>(null)
         private set
 
-    /** A finished "Open with" download, waiting for whichever Activity is current to share it. */
     var readyToOpen by mutableStateOf<File?>(null)
         private set
 
@@ -273,12 +298,16 @@ internal class FileTransferController internal constructor(private val scope: Co
         uploadDestinationPrompt = null
         val trimmed = remotePath.trim()
         scope.launch {
-            pending.connection.remoteFileExists(trimmed).fold(
-                onSuccess = { exists ->
-                    if (exists) {
-                        overwriteConfirm = OverwriteRequest(pending, trimmed)
+            resolveUploadTarget(
+                trimmed,
+                pending.sourceName,
+                exists = pending.connection::remoteFileExists,
+            ).fold(
+                onSuccess = { target ->
+                    if (target.exists) {
+                        overwriteConfirm = OverwriteRequest(pending, target.path)
                     } else {
-                        startUpload(pending, trimmed)
+                        startUpload(pending, target.path)
                     }
                 },
                 onFailure = { e ->

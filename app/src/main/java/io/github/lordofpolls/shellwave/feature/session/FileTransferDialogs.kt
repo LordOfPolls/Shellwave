@@ -24,6 +24,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -220,7 +221,7 @@ private fun RemotePathPromptDialog(
     onConfirm: (String) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    var path by rememberSaveable { mutableStateOf(initialValue) }
+    var path by key(initialValue) { rememberSaveable { mutableStateOf(initialValue) } }
     var browsing by remember { mutableStateOf(false) }
 
     if (browsing) {
