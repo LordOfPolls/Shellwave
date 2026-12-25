@@ -49,6 +49,7 @@ class ConfigImportTest {
             credentialId = 3,
             lastConnectedAt = null,
             createdAt = 1000,
+            allowLegacyAlgorithms = true,
         )
 
     private val host =

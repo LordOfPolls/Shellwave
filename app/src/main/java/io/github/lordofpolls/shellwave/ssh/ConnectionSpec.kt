@@ -16,4 +16,5 @@ data class ConnectionSpec(
     val hostId: Long?,
     val resilientSession: Boolean = false,
     val proxyHops: List<ProxyHop> = emptyList(),
+    val allowLegacyAlgorithms: Boolean = false,
 )

@@ -220,6 +220,7 @@ private class FakeSshConnection(
         transcriptRows: Int?,
         hops: List<ProxyHop>,
         agentKeys: List<AgentKey>,
+        allowLegacyAlgorithms: Boolean,
         onProgress: (Int, ConnectStep) -> Unit,
     ) {
         progressSink = onProgress

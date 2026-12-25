@@ -264,7 +264,8 @@ internal constructor(
                 host.username,
                 spec.authMethod,
                 command,
-                spec.proxyHops
+                spec.proxyHops,
+                spec.allowLegacyAlgorithms,
             )
         }
         val finishedAt = System.currentTimeMillis()

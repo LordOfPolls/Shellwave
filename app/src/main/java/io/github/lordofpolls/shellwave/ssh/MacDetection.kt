@@ -27,6 +27,7 @@ suspend fun detectMacAddress(
     username: String,
     authMethod: AuthMethod,
     hops: List<ProxyHop> = emptyList(),
+    allowLegacyAlgorithms: Boolean = false,
 ): Result<String> {
     val result =
         scriptRunner.runCapture(
@@ -37,6 +38,7 @@ suspend fun detectMacAddress(
             authMethod,
             MAC_DETECTION_COMMAND,
             hops,
+            allowLegacyAlgorithms,
         )
     result.error?.let { return Result.failure(IllegalStateException(it)) }
     val mac =

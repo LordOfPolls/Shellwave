@@ -77,6 +77,7 @@ fun buildConfigExport(
                 // agentForwarding and its key ids are left out: ids don't survive a device move, and
                 // an imported host should start with forwarding off.
                 "macAddress" to host.macAddress,
+                "allowLegacyAlgorithms" to host.allowLegacyAlgorithms,
                 "createdAt" to host.createdAt,
                 "lastConnectedAt" to host.lastConnectedAt,
             )

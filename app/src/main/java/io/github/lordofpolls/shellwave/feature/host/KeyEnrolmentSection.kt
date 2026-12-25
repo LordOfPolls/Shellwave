@@ -119,6 +119,7 @@ fun KeyEnrolmentSection(
                                     authMethod,
                                     publicKeyLine,
                                     hops,
+                                    host.allowLegacyAlgorithms,
                                 )
                             result = outcome.message
                             failed = !outcome.success

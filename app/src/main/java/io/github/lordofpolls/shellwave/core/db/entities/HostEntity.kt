@@ -70,6 +70,7 @@ data class HostEntity(
      * never reused, and an id whose key was deleted is simply not offered. See [decodeAgentKeyIds].
      */
     val agentKeyIdsJson: String = "[]",
+    val allowLegacyAlgorithms: Boolean = false,
 )
 
 fun encodeAgentKeyIds(ids: List<Long>): String = ids.joinToString(",", "[", "]")

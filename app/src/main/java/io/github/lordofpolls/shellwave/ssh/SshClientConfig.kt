@@ -49,7 +49,7 @@ private val keystoreCapableEcdsaFactory = object : Factory.Named<Signature> {
     override fun create(): Signature = KeystoreCapableEcdsaSignature()
 }
 
-internal fun sshConfig() = DefaultConfig().apply {
+internal fun sshConfig(allowLegacy: Boolean = false) = DefaultConfig().apply {
     keepAliveProvider = KeepAliveProvider.KEEP_ALIVE
     keyAlgorithms = keyAlgorithms.map {
         if (it.name == ECDSA_P256) {
@@ -58,10 +58,16 @@ internal fun sshConfig() = DefaultConfig().apply {
             it
         }
     }
+    if (!allowLegacy) {
+        keyExchangeFactories = keyExchangeFactories.filterNot { it.name == "diffie-hellman-group1-sha1" }
+        keyAlgorithms = keyAlgorithms.filterNot { it.name.startsWith("ssh-dss") }
+        cipherFactories = cipherFactories.filterNot { it.name.startsWith("arcfour") }
+        macFactories = macFactories.filterNot { "md5" in it.name }
+    }
 }
 
-internal fun newSshClient(chain: ProxyChain): SSHClient =
-    object : SSHClient(sshConfig()) {
+internal fun newSshClient(chain: ProxyChain, allowLegacy: Boolean = false): SSHClient =
+    object : SSHClient(sshConfig(allowLegacy)) {
         // Runs once the socket exists but before the ident exchange, which would block forever on a
         // silent server if the chain was disconnected before the socket did.
         override fun onConnect() {

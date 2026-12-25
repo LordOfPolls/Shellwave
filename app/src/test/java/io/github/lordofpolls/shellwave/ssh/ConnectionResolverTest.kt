@@ -93,4 +93,19 @@ class ConnectionResolverTest {
         assertEquals(target.id, spec.hostId)
         assertEquals(true, spec.resilientSession)
     }
+
+    @Test
+    fun `each hop takes its own legacy switch, at resolve and again on reconnect`() = runBlocking {
+        val jump = host(id = 1).copy(allowLegacyAlgorithms = true)
+        val target = host(id = 2, proxyJumpHostId = 1)
+
+        val spec = resolveConnectionSpec(target, FakeHostDao(mapOf(1L to jump, 2L to target)), FakeCredentialVault(), activity = null)
+        assertEquals(false, spec.allowLegacyAlgorithms)
+        assertEquals(true, spec.proxyHops.single().allowLegacyAlgorithms)
+
+        val changed = FakeHostDao(mapOf(1L to jump.copy(allowLegacyAlgorithms = false), 2L to target.copy(allowLegacyAlgorithms = true)))
+        val reconnect = spec.withCurrentAlgorithmSettings(changed)
+        assertEquals(true, reconnect.allowLegacyAlgorithms)
+        assertEquals(false, reconnect.proxyHops.single().allowLegacyAlgorithms)
+    }
 }

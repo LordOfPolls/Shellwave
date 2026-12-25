@@ -190,6 +190,7 @@ private fun JSONObject.toHost(): HostEntity =
         keyBarLayoutId = longOrNull("keyBarLayoutId"),
         proxyJumpHostId = longOrNull("proxyJumpHostId"),
         macAddress = stringOrNull("macAddress"),
+        allowLegacyAlgorithms = optBoolean("allowLegacyAlgorithms"),
     )
 
 private fun JSONObject.toCredential(): CredentialEntity =

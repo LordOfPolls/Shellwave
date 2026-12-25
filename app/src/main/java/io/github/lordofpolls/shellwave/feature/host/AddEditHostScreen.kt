@@ -173,6 +173,7 @@ fun AddEditHostScreen(
     var resilientSession by rememberFormState(existing?.id) { existing?.resilientSession ?: false }
     var macAddress by rememberFormState(existing?.id) { existing?.macAddress.orEmpty() }
     var agentForwarding by rememberFormState(existing?.id) { existing?.agentForwarding ?: false }
+    var allowLegacyAlgorithms by rememberFormState(existing?.id) { existing?.allowLegacyAlgorithms ?: false }
     var agentKeyIds by rememberFormState(existing?.id) {
         existing?.let { decodeAgentKeyIds(it.agentKeyIdsJson) } ?: emptyList()
     }
@@ -566,6 +567,7 @@ fun AddEditHostScreen(
                         color = color,
                         agentForwarding = agentForwarding,
                         agentKeyIdsJson = encodeAgentKeyIds(agentKeyIds),
+                        allowLegacyAlgorithms = allowLegacyAlgorithms,
                     )
                 saveHost(
                     host = host,
@@ -675,6 +677,7 @@ fun AddEditHostScreen(
             macAddress = macAddress,
             agentForwarding = agentForwarding,
             agentKeyIds = agentKeyIds.toSet(),
+            allowLegacyAlgorithms = allowLegacyAlgorithms,
             keyBarLayoutId = keyBarLayoutId,
             proxyJumpHostId = proxyJumpHostId,
         ) || overridesChanged || password.isNotEmpty() || importedPem.isNotBlank() || generatedKey != null ||
@@ -1057,6 +1060,14 @@ fun AddEditHostScreen(
                             }
                         }
                     }
+
+                    SettingsSwitch(
+                        title = "Allow legacy algorithms",
+                        description = "Only for old kit that can't do better. These algorithms are broken: " +
+                                "someone on the network may be able to read or alter the connection.",
+                        checked = allowLegacyAlgorithms,
+                        onCheckedChange = { allowLegacyAlgorithms = it },
+                    )
                 }
 
                 CollapsibleSection("Appearance") {
@@ -1165,6 +1176,7 @@ fun AddEditHostScreen(
                                         hostname = hostname.trim().ifBlank { existing.hostname },
                                         port = parsePortOrNull(port) ?: existing.port,
                                         username = username.ifBlank { existing.username },
+                                        allowLegacyAlgorithms = allowLegacyAlgorithms,
                                     )
                                 scope.launch {
                                     try {
@@ -1176,6 +1188,7 @@ fun AddEditHostScreen(
                                             target.username,
                                             credentialVault.resolve(target.credentialId, activity),
                                             resolveProxyHops(target, hostDao, credentialVault, activity),
+                                            target.allowLegacyAlgorithms,
                                         ).fold({ macAddress = it }, { error = it.message })
                                     } catch (e: Exception) {
                                         error = e.message ?: "Could not detect the MAC address"
@@ -1234,6 +1247,7 @@ private data class HostFormFields(
     val macAddress: String,
     val agentForwarding: Boolean,
     val agentKeyIds: Set<Long>,
+    val allowLegacyAlgorithms: Boolean,
     val keyBarLayoutId: Long?,
     val proxyJumpHostId: Long?,
 )
@@ -1249,6 +1263,7 @@ private fun HostEntity?.formFields() = HostFormFields(
     macAddress = this?.macAddress.orEmpty(),
     agentForwarding = this?.agentForwarding ?: false,
     agentKeyIds = this?.let { decodeAgentKeyIds(it.agentKeyIdsJson).toSet() }.orEmpty(),
+    allowLegacyAlgorithms = this?.allowLegacyAlgorithms ?: false,
     keyBarLayoutId = this?.keyBarLayoutId,
     proxyJumpHostId = this?.proxyJumpHostId,
 )

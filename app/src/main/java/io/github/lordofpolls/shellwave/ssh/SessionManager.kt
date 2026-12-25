@@ -582,7 +582,6 @@ constructor(
     // Both sides hold the entry lock across bump/check and status write, or a drop could land between.
     private suspend fun attemptConnect(entry: Entry, autoRetry: Boolean = false) {
         val size = entry.lastSize ?: return
-        val spec = entry.spec
         val myGeneration = entry.generation.incrementAndGet()
         entry.status = SessionStatus.CONNECTING
         entry.attemptStartedAt = SystemClock.elapsedRealtime()
@@ -608,7 +607,8 @@ constructor(
             entry.id,
             entry.label
         )
-        val prompts = promptProviders(spec.authMethod, spec.proxyHops, entry.label)
+        val prompts = promptProviders(entry.spec.authMethod, entry.spec.proxyHops, entry.label)
+        val spec = entry.spec.withCurrentAlgorithmSettings(hostDao)
         // Per-host overrides, read fresh on every attempt rather than cached: an override edited
         // while this session was disconnected should be honoured by its next connection. Falls back
         // host override -> app-wide default -> code default, and a deleted override row falls back
@@ -651,6 +651,7 @@ constructor(
                 transcriptRows = profile.scrollbackLines,
                 hops = spec.proxyHops,
                 agentKeys = entry.agentKeys,
+                allowLegacyAlgorithms = spec.allowLegacyAlgorithms,
                 onProgress = { hop, step -> reportProgress(entry, myGeneration, hop, step) },
             )
             synchronized(entry) {

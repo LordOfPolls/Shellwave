@@ -21,6 +21,7 @@ data class ProxyHop(
     val authMethod: AuthMethod,
     /** The saved host this was resolved from, so a failure on it can send the user to edit it. */
     val hostId: Long? = null,
+    val allowLegacyAlgorithms: Boolean = false,
 )
 
 private const val CLOSED_WHILE_CONNECTING = "Connection closed while connecting"
@@ -156,7 +157,7 @@ internal fun connectChainAndAuthenticate(
             // Channel before client in the list, so teardown closes the client first and its
             // disconnect message still has the channel to travel over.
             val channel = prev?.openTunnel(hop.hostname, hop.port)?.also(chain::add)
-            val client = newSshClient(chain)
+            val client = newSshClient(chain, hop.allowLegacyAlgorithms)
             chain.add(client)
             val hopSign = SignTarget(signOwner, "jump host ${hop.username}@${hop.hostname}", chain)
             if (channel == null) {
@@ -300,6 +301,7 @@ suspend fun resolveProxyHops(
             host.username,
             credentialVault.resolve(host.credentialId, activity, trigger),
             host.id,
+            host.allowLegacyAlgorithms,
         )
     }
 
@@ -320,5 +322,15 @@ suspend fun resolveConnectionSpec(
         hostId = host.id,
         resilientSession = host.resilientSession,
         proxyHops = hops,
+        allowLegacyAlgorithms = host.allowLegacyAlgorithms,
+    )
+}
+
+/** A reconnect reuses the stored spec, so each hop's switch has to be read again from its own host. */
+internal suspend fun ConnectionSpec.withCurrentAlgorithmSettings(hostDao: HostDao): ConnectionSpec {
+    suspend fun allowed(id: Long?) = id?.let { hostDao.getById(it) }?.allowLegacyAlgorithms == true
+    return copy(
+        allowLegacyAlgorithms = allowed(hostId),
+        proxyHops = proxyHops.map { it.copy(allowLegacyAlgorithms = allowed(it.hostId)) },
     )
 }

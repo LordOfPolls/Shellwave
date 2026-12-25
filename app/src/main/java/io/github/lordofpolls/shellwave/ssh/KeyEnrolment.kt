@@ -58,12 +58,13 @@ constructor(private val scriptRunner: ScriptRunner) {
         authMethod: AuthMethod,
         publicKeyLine: String,
         hops: List<ProxyHop> = emptyList(),
+        allowLegacyAlgorithms: Boolean = false,
     ): KeyEnrolmentResult {
         val key = publicKeyLine.trim()
         require(key.isNotEmpty() && !key.contains('\n')) { "publicKeyLine must be a single non-blank line" }
 
         val result =
-            scriptRunner.runCapture(runLabel, hostname, port, username, authMethod, enrolmentCommand(key), hops)
+            scriptRunner.runCapture(runLabel, hostname, port, username, authMethod, enrolmentCommand(key), hops, allowLegacyAlgorithms)
         return when {
             result.error != null -> KeyEnrolmentResult(false, result.error)
             ENROLMENT_OK_MARKER in result.stdout && ENROLMENT_FAIL_MARKER !in result.stdout ->

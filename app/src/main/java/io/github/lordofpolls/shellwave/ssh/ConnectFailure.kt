@@ -31,13 +31,28 @@ private const val SSHJ_EXHAUSTED_MESSAGE = "Exhausted available authentication m
  * Everything else passes through. sshj's other failures already name their cause, and friendlier
  * phrasing would cost the diagnosis.
  */
-internal fun describeConnectFailure(e: Throwable, authMethod: AuthMethod): String =
-    when (e.signRefusal()) {
+internal fun describeConnectFailure(
+    e: Throwable,
+    authMethod: AuthMethod,
+    allowLegacyAlgorithms: Boolean = false,
+    jumpHost: String? = null,
+): String =
+    if (!allowLegacyAlgorithms && e.isNegotiationFailure()) {
+        val server = jumpHost?.let { "Jump host $it" } ?: "The server"
+        "$server only offers old algorithms. Turn on \"Allow legacy algorithms\" for that host to connect."
+    } else when (e.signRefusal()) {
         SignRefusal.NO_SCREEN -> "Signing in needs your fingerprint and Shellwave wasn't on screen to ask."
         SignRefusal.DECLINED -> "You refused the signature."
         SignRefusal.TIMED_OUT -> "The fingerprint prompt timed out."
         SignRefusal.CANCELLED -> "The fingerprint prompt was cancelled."
         null -> describeOtherFailure(e, authMethod)
+    }
+
+// sshj 0.41.2's Proposal.firstMatch throws a bare TransportException with no DisconnectReason, so the
+// message is all there is to match.
+private fun Throwable.isNegotiationFailure(): Boolean =
+    generateSequence(this) { it.cause }.take(10).any {
+        it is TransportException && it.message?.startsWith("Unable to reach a settlement") == true
     }
 
 private fun describeOtherFailure(e: Throwable, authMethod: AuthMethod): String =
@@ -100,6 +115,7 @@ internal fun classifyConnectFailure(e: Throwable, tunnelled: Boolean = false): F
 /** Whether retrying would fail the same way until the user changes something or answers differently. */
 internal fun needsUserAction(e: Throwable): Boolean {
     e.signRefusal()?.let { return it == SignRefusal.DECLINED || it == SignRefusal.TIMED_OUT }
+    if (e.isNegotiationFailure()) return true
     val causes = generateSequence(e) { it.cause }.take(10).toList()
     if (causes.any { (it as? SSHException)?.disconnectReason == DisconnectReason.HOST_KEY_NOT_VERIFIABLE }) return true
     // OpenSSH reports MaxAuthTries as a PROTOCOL_ERROR, so only its message tells it from a drop.
@@ -125,6 +141,7 @@ internal fun stopReason(e: Throwable, promptCancelled: Boolean): String =
         generateSequence(e) { it.cause }.take(10).any {
             (it as? SSHException)?.disconnectReason == DisconnectReason.HOST_KEY_NOT_VERIFIABLE
         } -> "The server's host key wasn't accepted."
+        e.isNegotiationFailure() -> "No algorithms in common with the server."
         else -> "Sign-in failed."
     }
 
@@ -163,10 +180,17 @@ internal fun failedHop(spec: ConnectionSpec, progress: ConnectProgressInfo?): Fa
 }
 
 /** [describeConnectFailure] with the credential of the host that actually failed. */
-internal fun describeConnectFailure(e: Throwable, spec: ConnectionSpec, progress: ConnectProgressInfo?): String =
-    describeConnectFailure(e, failedHop(spec, progress).hop?.authMethod ?: spec.authMethod)
+internal fun describeConnectFailure(e: Throwable, spec: ConnectionSpec, progress: ConnectProgressInfo?): String {
+    val hop = failedHop(spec, progress).hop
+    return describeConnectFailure(
+        e,
+        hop?.authMethod ?: spec.authMethod,
+        hop?.allowLegacyAlgorithms ?: spec.allowLegacyAlgorithms,
+        hop?.hostname,
+    )
+}
 
-private fun failureBody(kind: FailureKind, e: Throwable, authMethod: AuthMethod, tunnelled: Boolean): String =
+private fun failureBody(kind: FailureKind, e: Throwable, tunnelled: Boolean, description: String): String =
     when {
         kind == FailureKind.SESSION_REFUSED -> "Signed in, but the server refused a session."
         e is OpenFailException && tunnelled -> "The jump host couldn't open a connection onward to it."
@@ -174,7 +198,7 @@ private fun failureBody(kind: FailureKind, e: Throwable, authMethod: AuthMethod,
         kind == FailureKind.REFUSED -> "Nothing is listening on that port."
         kind == FailureKind.TIMED_OUT -> "No reply. It may be off, or a firewall is dropping the connection."
         kind == FailureKind.UNKNOWN_HOST -> "The name didn't resolve."
-        else -> describeConnectFailure(e, authMethod)
+        else -> description
     }
 
 internal fun connectFailureInfo(e: Throwable, spec: ConnectionSpec, progress: ConnectProgressInfo?): ConnectFailureInfo {
@@ -185,7 +209,7 @@ internal fun connectFailureInfo(e: Throwable, spec: ConnectionSpec, progress: Co
     return ConnectFailureInfo(
         kind,
         failureHeading(kind, host, port, jumpHost = failed.hop != null, via = failed.via),
-        failureBody(kind, e, failed.hop?.authMethod ?: spec.authMethod, failed.tunnelled),
+        failureBody(kind, e, failed.tunnelled, describeConnectFailure(e, spec, progress)),
         listOfNotNull(e.javaClass.name, e.message).joinToString(": "),
         failed.hop?.hostId,
     )

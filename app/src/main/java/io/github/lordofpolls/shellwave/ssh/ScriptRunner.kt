@@ -93,6 +93,7 @@ constructor(
         authMethod: AuthMethod,
         command: String,
         hops: List<ProxyHop> = emptyList(),
+        allowLegacyAlgorithms: Boolean = false,
     ): CaptureResult {
         val knownHosts = TofuKnownHostsVerifier(
             File(context.filesDir, KNOWN_HOSTS_FILE_NAME),
@@ -103,7 +104,7 @@ constructor(
         val prompts = promptProviders(authMethod, hops, runLabel)
         prompts.forEach { (provider, label) -> keyboardInteractiveGate.label(provider, label) }
         return try {
-            connectExecCapture(hostname, port, username, authMethod, command, knownHosts, hops)
+            connectExecCapture(hostname, port, username, authMethod, command, knownHosts, hops, allowLegacyAlgorithms)
         } finally {
             // Every caller must do this once the attempt ends, whether or not a prompt was ever
             // raised; see HostVerificationGate/KeyboardInteractiveGate's class docs.
@@ -132,12 +133,13 @@ constructor(
         authMethod: AuthMethod,
         command: String,
         hops: List<ProxyHop> = emptyList(),
+        allowLegacyAlgorithms: Boolean = false,
     ): CaptureResult {
         backgroundRefusal(runLabel, authMethod, hops)?.let {
             return CaptureResult("", "", false, false, null, error = it)
         }
         val knownHosts = BackgroundKnownHostsVerifier(File(context.filesDir, KNOWN_HOSTS_FILE_NAME))
-        return connectExecCapture(hostname, port, username, authMethod, command, knownHosts, hops)
+        return connectExecCapture(hostname, port, username, authMethod, command, knownHosts, hops, allowLegacyAlgorithms)
     }
 
     private suspend fun connectExecCapture(
@@ -148,12 +150,14 @@ constructor(
         command: String,
         hostKeyVerifier: HostKeyVerifier,
         hops: List<ProxyHop> = emptyList(),
+        allowLegacyAlgorithms: Boolean = false,
     ): CaptureResult =
         withContext(Dispatchers.IO) {
             SupportPreferences.recordUse(context)
             val chain = ProxyChain()
-            val ssh = newSshClient(chain)
+            val ssh = newSshClient(chain, allowLegacyAlgorithms)
             var timedOut = false
+            var dialling = hops.size
             try {
                 coroutineScope {
                     // Not withTimeoutOrNull: cancellation is cooperative and never reaches the
@@ -173,7 +177,8 @@ constructor(
                             port,
                             username,
                             authMethod,
-                            hostKeyVerifier
+                            hostKeyVerifier,
+                            onProgress = { hop, _ -> dialling = hop },
                         )
                         execAndCollect(ssh, command)
                     } finally {
@@ -202,7 +207,14 @@ constructor(
                         false,
                         false,
                         null,
-                        error = refusalReason ?: describeConnectFailure(e, authMethod)
+                        error = refusalReason ?: hops.getOrNull(dialling).let { hop ->
+                            describeConnectFailure(
+                                e,
+                                authMethod,
+                                hop?.allowLegacyAlgorithms ?: allowLegacyAlgorithms,
+                                hop?.hostname,
+                            )
+                        }
                     )
                 }
             } finally {

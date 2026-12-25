@@ -65,7 +65,7 @@ class KeystoreCapableEcdsaSignatureTest {
     @Test
     fun configReplacesOnlyTheNistp256Algorithm() {
         val stock = net.schmizz.sshj.DefaultConfig().keyAlgorithms.map { it.name }
-        assertTrue(sshConfig().keyAlgorithms.map { it.name } == stock)
+        assertTrue(sshConfig(allowLegacy = true).keyAlgorithms.map { it.name } == stock)
         assertTrue(sshConfig().keyAlgorithms.first { it.name == "ecdsa-sha2-nistp256" }.create().newSignature() is KeystoreCapableEcdsaSignature)
     }
 }
