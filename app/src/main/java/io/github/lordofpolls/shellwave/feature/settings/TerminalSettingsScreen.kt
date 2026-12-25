@@ -25,6 +25,7 @@ import io.github.lordofpolls.shellwave.core.db.entities.ColorSchemeEntity
 import io.github.lordofpolls.shellwave.core.db.entities.TerminalProfileEntity
 import io.github.lordofpolls.shellwave.core.prefs.BellMode
 import io.github.lordofpolls.shellwave.core.prefs.BellPreferences
+import io.github.lordofpolls.shellwave.core.prefs.PrivacyPreferences
 import io.github.lordofpolls.shellwave.core.prefs.SessionLayoutPreferences
 import io.github.lordofpolls.shellwave.core.prefs.rememberPrefState
 import io.github.lordofpolls.shellwave.terminal.DEFAULT_COLOR_SCHEME
@@ -51,6 +52,7 @@ fun TerminalSettingsScreen(
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     val bellMode by rememberPrefState { BellPreferences.get(it) }
+    val remoteClipboard by rememberPrefState { PrivacyPreferences.remoteClipboardAllowed(it) }
     val fullWidthTerminal by rememberPrefState { SessionLayoutPreferences.getFullWidthTerminal(it) }
     val hideKeyBarWithKeyboard by rememberPrefState { SessionLayoutPreferences.getHideKeyBarWithKeyboard(it) }
 
@@ -121,6 +123,12 @@ fun TerminalSettingsScreen(
                 selected = bellMode,
                 labelOf = BellPreferences::modeName,
                 onSelect = { BellPreferences.set(context, it) },
+            )
+            SettingsSwitch(
+                title = "Let servers copy to the clipboard",
+                description = "Programs on the server, such as tmux, can replace what's on your clipboard. Your own Copy and Paste always work.",
+                checked = remoteClipboard,
+                onCheckedChange = { PrivacyPreferences.setRemoteClipboardAllowed(context, it) },
             )
             SettingsSwitch(
                 title = "Full-width terminal",

@@ -842,7 +842,7 @@ internal fun SessionTabBody(
                     cellWidth = cellWidth,
                     cellHeightPx = measuredSize?.cellHeightPx ?: 0,
                     topRow = topRow,
-                    onCopy = { text -> summary.connection.onCopyTextToClipboard(text) },
+                    onCopy = { text -> summary.connection.copyToClipboard(text) },
                     onPaste = { summary.connection.onPasteTextFromClipboard() },
                     onShare = ::shareSelection,
                 )
@@ -851,7 +851,7 @@ internal fun SessionTabBody(
                         link = link,
                         onOpen = { openLink(link); detectedLink = null },
                         onCopy = {
-                            summary.connection.onCopyTextToClipboard(link.text); detectedLink = null
+                            summary.connection.copyToClipboard(link.text); detectedLink = null
                         },
                         // The path is known from the tap, so this skips straight to the SAF destination
                         // picker.

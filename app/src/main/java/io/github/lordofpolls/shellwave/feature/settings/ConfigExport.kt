@@ -14,6 +14,7 @@ import io.github.lordofpolls.shellwave.core.db.entities.TerminalProfileEntity
 import io.github.lordofpolls.shellwave.core.prefs.AppearancePreferences
 import io.github.lordofpolls.shellwave.core.prefs.AutomationPreferences
 import io.github.lordofpolls.shellwave.core.prefs.BellPreferences
+import io.github.lordofpolls.shellwave.core.prefs.PrivacyPreferences
 import io.github.lordofpolls.shellwave.core.prefs.ReachabilityPreferences
 import io.github.lordofpolls.shellwave.core.prefs.SessionLayoutPreferences
 import io.github.lordofpolls.shellwave.core.prefs.WidgetPreferences
@@ -206,6 +207,7 @@ constructor(
             "colourTheme" to AppearancePreferences.getColourTheme(context).name,
             "exactSchemeColours" to AppearancePreferences.getExactSchemeColours(context),
             "bellMode" to BellPreferences.get(context).name,
+            "remoteClipboard" to PrivacyPreferences.remoteClipboardAllowed(context),
             "fullWidthTerminal" to SessionLayoutPreferences.getFullWidthTerminal(context),
             "hideKeyBarWithKeyboard" to SessionLayoutPreferences.getHideKeyBarWithKeyboard(context),
             "reachabilityEnabled" to ReachabilityPreferences.isEnabled(context),

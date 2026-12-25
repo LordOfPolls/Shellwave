@@ -16,6 +16,7 @@ import com.termux.terminal.TerminalSessionClient
 import io.github.lordofpolls.shellwave.R
 import io.github.lordofpolls.shellwave.core.prefs.BellMode
 import io.github.lordofpolls.shellwave.core.prefs.BellPreferences
+import io.github.lordofpolls.shellwave.core.prefs.PrivacyPreferences
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -492,9 +493,13 @@ open class SshConnection(
 
     override fun titleChanged(oldTitle: String?, newTitle: String?) {}
 
-    // Two callers: TerminalEmulator for an OSC 52 request from the remote app (tmux's
-    // `set-clipboard`), and the selection overlay's Copy action. One clipboard write between them.
+    // TerminalEmulator's route for an OSC 52 request from the remote app (tmux's `set-clipboard`).
+    // The user's own Copy actions must call copyToClipboard, which the switch doesn't gate.
     override fun onCopyTextToClipboard(text: String?) {
+        if (PrivacyPreferences.remoteClipboardAllowed(context)) copyToClipboard(text)
+    }
+
+    fun copyToClipboard(text: String?) {
         if (text.isNullOrEmpty()) return
         val clipboard = context.getSystemService(ClipboardManager::class.java) ?: return
         clipboard.setPrimaryClip(ClipData.newPlainText("terminal", text))
@@ -502,7 +507,7 @@ open class SshConnection(
 
     // Only the overlay's Paste action calls this; no OSC sequence triggers it from the remote side.
     // The clipboard read lives here so there is one place that knows how to read it, mirroring
-    // onCopyTextToClipboard. emulator.paste() goes down the same write path as typed input.
+    // copyToClipboard. emulator.paste() goes down the same write path as typed input.
     override fun onPasteTextFromClipboard() {
         val clipboard = context.getSystemService(ClipboardManager::class.java) ?: return
         val clip = clipboard.primaryClip ?: return

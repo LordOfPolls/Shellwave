@@ -20,6 +20,7 @@ import io.github.lordofpolls.shellwave.core.db.entities.TerminalProfileEntity
 import io.github.lordofpolls.shellwave.core.prefs.AppearancePreferences
 import io.github.lordofpolls.shellwave.core.prefs.BellMode
 import io.github.lordofpolls.shellwave.core.prefs.BellPreferences
+import io.github.lordofpolls.shellwave.core.prefs.PrivacyPreferences
 import io.github.lordofpolls.shellwave.core.prefs.ColourTheme
 import io.github.lordofpolls.shellwave.core.prefs.ReachabilityInterval
 import io.github.lordofpolls.shellwave.core.prefs.ReachabilityPreferences
@@ -57,6 +58,7 @@ data class ImportedSettings(
     val colourTheme: ColourTheme? = null,
     val exactSchemeColours: Boolean? = null,
     val bellMode: BellMode? = null,
+    val remoteClipboard: Boolean? = null,
     val fullWidthTerminal: Boolean? = null,
     val hideKeyBarWithKeyboard: Boolean? = null,
     val reachabilityEnabled: Boolean? = null,
@@ -274,6 +276,7 @@ private fun JSONObject?.toImportedSettings(): ImportedSettings {
             ?: booleanOrNull("dynamicColour")?.let { if (it) ColourTheme.DYNAMIC else ColourTheme.SCHEMATIC },
         exactSchemeColours = booleanOrNull("exactSchemeColours"),
         bellMode = enumOrNull(stringOrNull("bellMode")),
+        remoteClipboard = booleanOrNull("remoteClipboard"),
         fullWidthTerminal = booleanOrNull("fullWidthTerminal"),
         hideKeyBarWithKeyboard = booleanOrNull("hideKeyBarWithKeyboard"),
         reachabilityEnabled = booleanOrNull("reachabilityEnabled"),
@@ -435,6 +438,7 @@ constructor(
         settings.colourTheme?.let { AppearancePreferences.setColourTheme(context, it) }
         settings.exactSchemeColours?.let { AppearancePreferences.setExactSchemeColours(context, it) }
         settings.bellMode?.let { BellPreferences.set(context, it) }
+        settings.remoteClipboard?.let { PrivacyPreferences.setRemoteClipboardAllowed(context, it) }
         settings.fullWidthTerminal?.let {
             SessionLayoutPreferences.setFullWidthTerminal(context, it)
         }

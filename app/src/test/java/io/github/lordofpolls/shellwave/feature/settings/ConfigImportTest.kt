@@ -130,6 +130,7 @@ class ConfigImportTest {
                 "colourTheme" to "NOTHING",
                 "exactSchemeColours" to true,
                 "bellMode" to "SILENT",
+                "remoteClipboard" to false,
                 "fullWidthTerminal" to true,
                 "hideKeyBarWithKeyboard" to true,
                 "reachabilityEnabled" to true,
@@ -196,6 +197,7 @@ class ConfigImportTest {
         assertEquals(ColourTheme.NOTHING, settings.colourTheme)
         assertEquals(true, settings.exactSchemeColours)
         assertEquals(BellMode.SILENT, settings.bellMode)
+        assertEquals(false, settings.remoteClipboard)
         assertEquals(true, settings.fullWidthTerminal)
         assertEquals(true, settings.hideKeyBarWithKeyboard)
         assertEquals(ReachabilityInterval.FIVE_MINUTES, settings.reachabilityInterval)
@@ -212,6 +214,7 @@ class ConfigImportTest {
 
         assertNull(settings.themeMode)
         assertNull(settings.bellMode)
+        assertNull(settings.remoteClipboard)
         assertNull(settings.fullWidthTerminal)
         assertNull(settings.hideKeyBarWithKeyboard)
         assertNull(settings.quickSettingsTileScriptId)
