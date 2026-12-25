@@ -1,6 +1,8 @@
 package io.github.lordofpolls.shellwave.feature.session
 
+import android.content.ActivityNotFoundException
 import android.content.Context
+import android.content.Intent
 import android.net.Uri
 import android.provider.DocumentsContract
 import android.provider.OpenableColumns
@@ -24,18 +26,20 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.core.content.FileProvider
 import io.github.lordofpolls.shellwave.ssh.SshConnection
 import io.github.lordofpolls.shellwave.ui.design.MachineText
 
 /**
- * Renders whatever [controller] needs shown, and owns the two SAF launchers that drive it.
+ * Renders whatever [controller] needs shown, and owns the SAF launchers that drive it.
  *
- * Rendered from [SessionsScreen] rather than hoisted to `MainActivity` the way ScriptRunDialogs is:
- * this feature is only reachable from inside an already-open session.
+ * Rendered from the root of `MainActivity`'s content: a launcher's saved key depends on where it sits
+ * in the composition, so one that moved with a fold or a navigation would lose the picker's result.
  */
 @Composable
 internal fun FileTransferDialogs(
@@ -60,7 +64,6 @@ internal fun FileTransferDialogs(
     // ACTION_CREATE_DOCUMENT does not prompt "replace this file?" when an existing name is chosen;
     // it returns the existing document's Uri silently, so this checks the returned Uri for content
     // itself before the controller decides whether to write or confirm.
-    val pendingDownload = controller.pendingDownload
     val createDocument =
         rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("*/*")) { uri ->
             controller.downloadDestinationPicked(
@@ -68,35 +71,47 @@ internal fun FileTransferDialogs(
                 alreadyHasContent = uri != null && existingUriHasContent(context, uri)
             )
         }
-    LaunchedEffect(pendingDownload) {
-        if (pendingDownload != null) {
-            val suggestedName =
-                pendingDownload.remotePath.substringAfterLast('/').ifBlank { "download" }
-            createDocument.launch(suggestedName)
-        }
-    }
-
-    val pendingBatch = controller.pendingBatch
     val openTree =
         rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { tree ->
+            // The batch outlives this Activity, so its callbacks must not hold it.
+            val appContext = context.applicationContext
             controller.batchDestinationPicked(
                 tree,
-                createTarget = { treeUri, name -> createDocumentIn(context, treeUri, name) },
-                deleteTarget = { uri -> runCatching { DocumentsContract.deleteDocument(context.contentResolver, uri) } },
+                createTarget = { treeUri, name -> createDocumentIn(appContext, treeUri, name) },
+                deleteTarget = { uri -> runCatching { DocumentsContract.deleteDocument(appContext.contentResolver, uri) } },
             )
         }
-    LaunchedEffect(pendingBatch) {
-        if (pendingBatch != null) openTree.launch(null)
-    }
 
     // "Upload file" (explicit action): pick a local source first...
-    val uploadSourcePrompt = controller.uploadSourcePrompt
     val openDocument =
         rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
             controller.uploadSourcePicked(uri, uri?.let { displayNameForUpload(context, it) } ?: "")
         }
-    LaunchedEffect(uploadSourcePrompt) {
-        if (uploadSourcePrompt != null) openDocument.launch(arrayOf("*/*"))
+
+    LaunchedEffect(controller.picker.requestId) {
+        if (!controller.picker.claim()) return@LaunchedEffect
+        val download = controller.pendingDownload
+        when {
+            download != null -> createDocument.launch(download.remotePath.substringAfterLast('/').ifBlank { "download" })
+            controller.pendingBatch != null -> openTree.launch(null)
+            controller.uploadSourcePrompt != null -> openDocument.launch(arrayOf("*/*"))
+        }
+    }
+
+    val readyToOpen = controller.readyToOpen
+    LaunchedEffect(readyToOpen) {
+        val file = controller.takeReadyToOpen() ?: return@LaunchedEffect
+        try {
+            val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+            val view = Intent(Intent.ACTION_VIEW)
+                .setDataAndType(uri, mimeTypeFor(file.name) ?: "*/*")
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            context.startActivity(Intent.createChooser(view, null))
+        } catch (e: ActivityNotFoundException) {
+            controller.openFailed(file.name, "No app on this device can open \"${file.name}\".")
+        } catch (e: IllegalArgumentException) {
+            controller.openFailed(file.name, "Couldn't share \"${file.name}\" with another app.")
+        }
     }
 
     // ...then name the remote destination.
@@ -205,7 +220,7 @@ private fun RemotePathPromptDialog(
     onConfirm: (String) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    var path by remember { mutableStateOf(initialValue) }
+    var path by rememberSaveable { mutableStateOf(initialValue) }
     var browsing by remember { mutableStateOf(false) }
 
     if (browsing) {

@@ -111,7 +111,11 @@ import io.github.lordofpolls.shellwave.feature.scripts.ScriptRunDialogs
 import io.github.lordofpolls.shellwave.feature.scripts.ScriptTemplates
 import io.github.lordofpolls.shellwave.feature.scripts.ScriptsScreen
 import io.github.lordofpolls.shellwave.feature.scripts.unlockFailureMessage
+import io.github.lordofpolls.shellwave.feature.session.FileTransferController
+import io.github.lordofpolls.shellwave.feature.session.FileTransferDialogs
 import io.github.lordofpolls.shellwave.feature.session.RemoteTextEditorScreen
+import io.github.lordofpolls.shellwave.feature.session.SessionLoggingController
+import io.github.lordofpolls.shellwave.feature.session.SessionLoggingEffects
 import io.github.lordofpolls.shellwave.feature.session.SessionsListScreen
 import io.github.lordofpolls.shellwave.feature.session.SessionsScreen
 import io.github.lordofpolls.shellwave.feature.session.SftpBrowserScreen
@@ -300,6 +304,10 @@ class MainActivity : FragmentActivity() {
     @Inject lateinit var biometricGate: BiometricGate
 
     @Inject lateinit var scriptRunController: ScriptRunController
+
+    @Inject internal lateinit var fileTransferController: FileTransferController
+
+    @Inject internal lateinit var loggingController: SessionLoggingController
 
     private val requestLocalNetworkPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
 
@@ -1040,6 +1048,8 @@ class MainActivity : FragmentActivity() {
                                             .collectAsState(initial = emptyList())
                                         SessionsScreen(
                                             sessionManager = sessionManager,
+                                            fileTransferController = fileTransferController,
+                                            loggingController = loggingController,
                                             hosts = hosts,
                                             onNewSession = { selectDestination(AppDestination.HOSTS) },
                                             onEditHost = {
@@ -1239,6 +1249,7 @@ class MainActivity : FragmentActivity() {
                                         } else {
                                             SftpBrowserScreen(
                                                 connection = connection,
+                                                fileTransferController = fileTransferController,
                                                 onBack = { popBack() },
                                                 onEdit = { entry ->
                                                     editingRemotePath = entry.path
@@ -1421,6 +1432,12 @@ class MainActivity : FragmentActivity() {
                             )
                         }
                     }
+                }
+
+                // Outside screenContent, which the two layouts below call from different places.
+                FileTransferDialogs(fileTransferController)
+                SessionLoggingEffects(loggingController) { connection ->
+                    sessionManager.summaries.value.any { it.connection === connection && it.status == SessionStatus.CONNECTED }
                 }
 
                 if (useRail) {

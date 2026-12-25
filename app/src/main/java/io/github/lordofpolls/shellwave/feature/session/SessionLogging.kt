@@ -8,18 +8,22 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import io.github.lordofpolls.shellwave.ssh.SshConnection
 import java.io.OutputStream
+import javax.inject.Inject
+import javax.inject.Singleton
 
 /**
  * One SAF picker away from a session log: whether a session is currently logging lives on
  * [SshConnection.isLogging] itself, not duplicated here, since that is what the "Stop logging"
  * label in the overflow menu needs to read live.
  */
-internal class SessionLoggingController {
+@Singleton
+internal class SessionLoggingController @Inject constructor() {
+    val picker = PickerLaunch()
+
     var pendingTarget by mutableStateOf<SshConnection?>(null)
         private set
 
@@ -28,12 +32,16 @@ internal class SessionLoggingController {
 
     fun requestStart(connection: SshConnection) {
         pendingTarget = connection
+        picker.request()
     }
 
     /** The `CreateDocument` launcher's result; a null [open] means the picker was cancelled. */
     fun destinationPicked(open: (() -> OutputStream?)?, isLive: (SshConnection) -> Boolean) {
         val connection = pendingTarget
         pendingTarget = null
+        if (connection == null && open != null) {
+            error = "Shellwave restarted while the picker was open, so nothing is being logged. The new file may be empty."
+        }
         if (connection == null || open == null) return
         // A reconnect replaces the connection, so the one the picker was opened for may be gone.
         if (!isLive(connection)) {
@@ -53,16 +61,11 @@ internal class SessionLoggingController {
     }
 }
 
-@Composable
-internal fun rememberSessionLoggingController(): SessionLoggingController =
-    remember { SessionLoggingController() }
-
 /** Owns the `CreateDocument` launcher [controller] needs, and the toast for a write failure. */
 @Composable
 internal fun SessionLoggingEffects(controller: SessionLoggingController, isLive: (SshConnection) -> Boolean) {
     val context = LocalContext.current
 
-    val pending = controller.pendingTarget
     val createDocument =
         // "text/plain" makes SAF append .txt to the suggested name; octet-stream keeps ".log".
         rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
@@ -71,8 +74,8 @@ internal fun SessionLoggingEffects(controller: SessionLoggingController, isLive:
                 isLive,
             )
         }
-    LaunchedEffect(pending) {
-        if (pending != null) createDocument.launch("shellwave-session.log")
+    LaunchedEffect(controller.picker.requestId) {
+        if (controller.picker.claim() && controller.pendingTarget != null) createDocument.launch("shellwave-session.log")
     }
 
     val error = controller.error

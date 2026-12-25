@@ -1,8 +1,6 @@
 package io.github.lordofpolls.shellwave.feature.session
 
-import android.content.ActivityNotFoundException
 import android.content.ClipData
-import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -71,7 +69,6 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
-import androidx.core.content.FileProvider
 import io.github.lordofpolls.shellwave.core.util.posixQuote
 import io.github.lordofpolls.shellwave.ssh.CaptureResult
 import io.github.lordofpolls.shellwave.ssh.RemoteEntry
@@ -90,14 +87,13 @@ import java.util.Date
 /**
  * The full SFTP browser, distinct from [RemotePathPickerDialog]: this one mutates the remote
  * filesystem, so it is a pushed screen with its own top bar rather than a dialog over a text
- * field. Its own [FileTransferController] rather than the terminal's: this screen is reachable
- * only after a session's overflow menu hands off an already-authenticated [connection], and
- * nothing here needs to share transfer state with the terminal underneath.
+ * field.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SftpBrowserScreen(
+internal fun SftpBrowserScreen(
     connection: SshConnection,
+    fileTransferController: FileTransferController,
     onBack: () -> Unit,
     onEdit: (RemoteEntry) -> Unit,
     onOpenInTerminal: (String) -> Unit,
@@ -106,7 +102,6 @@ fun SftpBrowserScreen(
     onPathChange: (String) -> Unit = {},
 ) {
     val scope = rememberCoroutineScope()
-    val fileTransferController = rememberFileTransferController()
     val clipboard = LocalClipboard.current
     val context = LocalContext.current
 
@@ -296,19 +291,7 @@ fun SftpBrowserScreen(
                 opError = "\"${entry.name}\" has a name that can't be safely saved on this device."
                 return@launch
             }
-            fileTransferController.startDownload(connection, entry.path, Uri.fromFile(file)) {
-                try {
-                    val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
-                    val view = Intent(Intent.ACTION_VIEW)
-                        .setDataAndType(uri, mimeTypeFor(leaf) ?: "*/*")
-                        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                    context.startActivity(Intent.createChooser(view, null))
-                } catch (e: ActivityNotFoundException) {
-                    opError = "No app on this device can open \"${entry.name}\"."
-                } catch (e: IllegalArgumentException) {
-                    opError = "Couldn't share \"${entry.name}\" with another app."
-                }
-            }
+            fileTransferController.startDownload(connection, entry.path, Uri.fromFile(file), openWhenDone = file)
         }
     }
 
@@ -721,8 +704,6 @@ fun SftpBrowserScreen(
             confirmButton = { TextButton(onClick = { opError = null }) { Text("OK") } },
         )
     }
-
-    FileTransferDialogs(controller = fileTransferController)
 }
 
 @Composable

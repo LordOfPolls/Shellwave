@@ -2,11 +2,8 @@ package io.github.lordofpolls.shellwave.feature.session
 
 import android.net.Uri
 import android.webkit.MimeTypeMap
-import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import io.github.lordofpolls.shellwave.ssh.SftpOp
 import io.github.lordofpolls.shellwave.ssh.SshConnection
@@ -16,10 +13,14 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
+import javax.inject.Inject
+import javax.inject.Singleton
 
 internal data class PendingDownload(val connection: SshConnection, val remotePath: String)
 
@@ -48,6 +49,8 @@ internal data class TransferUiResult(val label: String, val success: Boolean, va
 
 internal data class OverwriteRequest(val pending: PendingUpload, val remotePath: String)
 
+private const val RESTARTED = "Shellwave restarted while the picker was open, so nothing was"
+
 /**
  * A state-holder driving a couple of `AlertDialog`s, the shape ScriptRunController uses. Reached
  * from the explicit Download/Upload actions and from the terminal's path-tap dialog, both passing
@@ -59,8 +62,18 @@ internal data class OverwriteRequest(val pending: PendingUpload, val remotePath:
  * remote side, which has no picker to rely on at all.
  *
  * [progress] is a [StateFlow] because `onProgress` fires from the IO thread doing the copy.
+ *
+ * A singleton with its own scope, so a transfer outlives the Activity and screen that started it.
+ * One for the whole app: `SshConnection` holds a single active transfer, so Cancel only works if
+ * there is never a second.
  */
+@Singleton
 internal class FileTransferController internal constructor(private val scope: CoroutineScope) {
+    @Inject
+    constructor() : this(CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate))
+
+    val picker = PickerLaunch()
+
     var downloadPathPrompt by mutableStateOf<SshConnection?>(null)
         private set
 
@@ -93,6 +106,10 @@ internal class FileTransferController internal constructor(private val scope: Co
     var error by mutableStateOf<String?>(null)
         private set
 
+    /** A finished "Open with" download, waiting for whichever Activity is current to share it. */
+    var readyToOpen by mutableStateOf<File?>(null)
+        private set
+
     private var activeJob: Job? = null
     private var activeConnection: SshConnection? = null
     private var cancelledByUser = false
@@ -103,11 +120,23 @@ internal class FileTransferController internal constructor(private val scope: Co
 
     /** The remote path is already known, so this skips [downloadPathPrompt] and goes straight to the SAF destination picker. */
     fun requestDownload(connection: SshConnection, remotePath: String) {
+        replacePendingPicker()
         pendingDownload = PendingDownload(connection, remotePath)
+        picker.request()
     }
 
     fun requestBatchDownload(connection: SshConnection, remotePaths: List<String>, skippedFolders: List<String>) {
+        replacePendingPicker()
         pendingBatch = PendingBatchDownload(connection, remotePaths, skippedFolders)
+        picker.request()
+    }
+
+    private fun replacePendingPicker() {
+        pendingDownload = null
+        pendingBatch = null
+        uploadSourcePrompt = null
+        uploadInitialDirectory = null
+        localOverwriteConfirm = null
     }
 
     /**
@@ -121,7 +150,8 @@ internal class FileTransferController internal constructor(private val scope: Co
     ) {
         val pending = pendingBatch
         pendingBatch = null
-        if (pending == null || tree == null) return
+        if (pending == null && tree != null) error = "$RESTARTED downloaded."
+        if (pending == null || tree == null || refuseWhileBusy()) return
         activeConnection = pending.connection
         cancelledByUser = false
         activeJob =
@@ -167,7 +197,7 @@ internal class FileTransferController internal constructor(private val scope: Co
     fun confirmDownloadPath(path: String) {
         val connection = downloadPathPrompt ?: return
         downloadPathPrompt = null
-        if (path.isNotBlank()) pendingDownload = PendingDownload(connection, path.trim())
+        if (path.isNotBlank()) requestDownload(connection, path.trim())
     }
 
     fun dismissDownloadPathPrompt() {
@@ -182,6 +212,10 @@ internal class FileTransferController internal constructor(private val scope: Co
      * fresh tap starts over instead of re-showing a stale confirmation.
      */
     fun downloadDestinationPicked(destination: Uri?, alreadyHasContent: Boolean = false) {
+        if (pendingDownload == null && destination != null) {
+            error = "$RESTARTED downloaded. The new file may be empty."
+            return
+        }
         if (destination != null && alreadyHasContent) {
             localOverwriteConfirm = destination
             return
@@ -207,8 +241,10 @@ internal class FileTransferController internal constructor(private val scope: Co
     private var uploadInitialDirectory: String? = null
 
     fun requestUpload(connection: SshConnection, initialDirectory: String? = null) {
+        replacePendingPicker()
         uploadSourcePrompt = connection
         uploadInitialDirectory = initialDirectory
+        picker.request()
     }
 
     fun dismissUploadSourcePrompt() {
@@ -222,6 +258,7 @@ internal class FileTransferController internal constructor(private val scope: Co
         val initialDirectory = uploadInitialDirectory
         uploadSourcePrompt = null
         uploadInitialDirectory = null
+        if (connection == null && source != null) error = "$RESTARTED uploaded."
         if (connection == null || source == null) return // cancelled the SAF picker
         uploadDestinationPrompt = PendingUpload(connection, source, sourceName, initialDirectory)
     }
@@ -269,8 +306,9 @@ internal class FileTransferController internal constructor(private val scope: Co
         connection: SshConnection,
         remotePath: String,
         destination: Uri,
-        onDownloaded: (() -> Unit)? = null,
+        openWhenDone: File? = null,
     ) {
+        if (refuseWhileBusy()) return
         val label = remotePath.substringAfterLast('/').ifEmpty { remotePath }
         activeConnection = connection
         cancelledByUser = false
@@ -282,17 +320,24 @@ internal class FileTransferController internal constructor(private val scope: Co
                         _progress.value =
                             TransferProgress(label, transferred, total.takeIf { it >= 0 })
                     }
-                if (onDownloaded != null && outcome.isSuccess && !cancelledByUser) {
+                if (openWhenDone != null && outcome.isSuccess && !cancelledByUser) {
                     _progress.value = null
                     activeConnection = null
-                    onDownloaded()
+                    readyToOpen = openWhenDone
                 } else {
                     finish(label, "Downloaded", SftpOp.Download, remotePath, outcome)
                 }
             }
     }
 
+    private fun refuseWhileBusy(): Boolean {
+        if (_progress.value == null) return false
+        error = "Another transfer is still running. Try again when it finishes."
+        return true
+    }
+
     private fun startUpload(pending: PendingUpload, remotePath: String) {
+        if (refuseWhileBusy()) return
         val label = remotePath.substringAfterLast('/').ifEmpty { remotePath }
         activeConnection = pending.connection
         cancelledByUser = false
@@ -348,6 +393,12 @@ internal class FileTransferController internal constructor(private val scope: Co
         _progress.value = null
     }
 
+    fun takeReadyToOpen(): File? = readyToOpen.also { readyToOpen = null }
+
+    fun openFailed(name: String, message: String) {
+        result = TransferUiResult(name, success = false, message = message)
+    }
+
     fun dismissResult() {
         result = null
     }
@@ -378,10 +429,4 @@ internal fun formatByteCount(bytes: Long): String {
         unitIndex++
     }
     return "%.1f %s".format(value, units[unitIndex])
-}
-
-@Composable
-internal fun rememberFileTransferController(): FileTransferController {
-    val scope = rememberCoroutineScope()
-    return remember { FileTransferController(scope) }
 }

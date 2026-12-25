@@ -131,8 +131,11 @@ import kotlin.math.abs
  */
 @OptIn(ExperimentalMaterial3AdaptiveApi::class)
 @Composable
-fun SessionsScreen(
+internal fun SessionsScreen(
     sessionManager: SessionManager,
+    // Threaded down so the path-tap dialog's "Download" reaches it too, beyond the menu actions.
+    fileTransferController: FileTransferController,
+    loggingController: SessionLoggingController,
     // SessionSummary carries a hostId, not the host row. A session whose host can't be resolved
     // still renders, falling back to the host portion of its own identity string.
     hosts: List<HostEntity> = emptyList(),
@@ -180,10 +183,6 @@ fun SessionsScreen(
 
     val navigator = rememberListDetailPaneScaffoldNavigator<Long>()
     val scope = rememberCoroutineScope()
-
-    // Threaded down so the path-tap dialog's "Download" reaches it too, beyond the menu actions.
-    val fileTransferController = rememberFileTransferController()
-    val loggingController = rememberSessionLoggingController()
 
     // Driven by the navigator's own destination; a second piece of state could drift from it.
     // Falls back to the first session once a target is known to exist, so a freshly-opened screen
@@ -324,12 +323,6 @@ fun SessionsScreen(
                 .weight(1f)
                 .fillMaxSize(),
         )
-    }
-
-    // Once for the screen: an AlertDialog overlays everything wherever it is composed.
-    FileTransferDialogs(fileTransferController)
-    SessionLoggingEffects(loggingController) { connection ->
-        sessionManager.summaries.value.any { it.connection === connection && it.status == SessionStatus.CONNECTED }
     }
 }
 
