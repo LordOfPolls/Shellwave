@@ -49,6 +49,13 @@ private val keystoreCapableEcdsaFactory = object : Factory.Named<Signature> {
     override fun create(): Signature = KeystoreCapableEcdsaSignature()
 }
 
+internal val LEGACY_ALGORITHMS = setOf(
+    "diffie-hellman-group1-sha1",
+    "ssh-dss", "ssh-dss-cert-v01@openssh.com",
+    "arcfour", "arcfour128", "arcfour256",
+    "hmac-md5", "hmac-md5-96", "hmac-md5-etm@openssh.com", "hmac-md5-96-etm@openssh.com",
+)
+
 internal fun sshConfig(allowLegacy: Boolean = false) = DefaultConfig().apply {
     keepAliveProvider = KeepAliveProvider.KEEP_ALIVE
     keyAlgorithms = keyAlgorithms.map {
@@ -59,10 +66,10 @@ internal fun sshConfig(allowLegacy: Boolean = false) = DefaultConfig().apply {
         }
     }
     if (!allowLegacy) {
-        keyExchangeFactories = keyExchangeFactories.filterNot { it.name == "diffie-hellman-group1-sha1" }
-        keyAlgorithms = keyAlgorithms.filterNot { it.name.startsWith("ssh-dss") }
-        cipherFactories = cipherFactories.filterNot { it.name.startsWith("arcfour") }
-        macFactories = macFactories.filterNot { "md5" in it.name }
+        keyExchangeFactories = keyExchangeFactories.filterNot { it.name in LEGACY_ALGORITHMS }
+        keyAlgorithms = keyAlgorithms.filterNot { it.name in LEGACY_ALGORITHMS }
+        cipherFactories = cipherFactories.filterNot { it.name in LEGACY_ALGORITHMS }
+        macFactories = macFactories.filterNot { it.name in LEGACY_ALGORITHMS }
     }
 }
 

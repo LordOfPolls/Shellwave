@@ -36,5 +36,8 @@ class SshClientConfigTest {
 
         assertEquals(stock.map { list -> list.filterNot { it in removed } }, names(sshConfig()))
         assertEquals(removed, stock.flatten().toSet() - names(sshConfig()).flatten().toSet())
+        assertEquals(removed, LEGACY_ALGORITHMS)
+        // Catches an sshj upgrade adding another variant the fixed set doesn't name.
+        assertEquals(emptyList<String>(), names(sshConfig()).flatten().filter { "arcfour" in it || "md5" in it || "dss" in it })
     }
 }

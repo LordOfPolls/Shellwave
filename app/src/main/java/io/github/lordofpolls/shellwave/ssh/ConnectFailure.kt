@@ -36,24 +36,36 @@ internal fun describeConnectFailure(
     authMethod: AuthMethod,
     allowLegacyAlgorithms: Boolean = false,
     jumpHost: String? = null,
-): String =
-    if (!allowLegacyAlgorithms && e.isNegotiationFailure()) {
+    savedHost: Boolean = true,
+): String {
+    e.negotiationFailure()?.let { failure ->
         val server = jumpHost?.let { "Jump host $it" } ?: "The server"
-        "$server only offers old algorithms. Turn on \"Allow legacy algorithms\" for that host to connect."
-    } else when (e.signRefusal()) {
+        return when {
+            allowLegacyAlgorithms || !failure.serverOffersLegacy() ->
+                "$server and Shellwave have no SSH algorithms in common."
+            savedHost -> "$server only offers old algorithms. Turn on \"Allow legacy algorithms\" for that host to connect."
+            else -> "$server only offers old algorithms. Save this host and turn on \"Allow legacy algorithms\" there to connect."
+        }
+    }
+    return when (e.signRefusal()) {
         SignRefusal.NO_SCREEN -> "Signing in needs your fingerprint and Shellwave wasn't on screen to ask."
         SignRefusal.DECLINED -> "You refused the signature."
         SignRefusal.TIMED_OUT -> "The fingerprint prompt timed out."
         SignRefusal.CANCELLED -> "The fingerprint prompt was cancelled."
         null -> describeOtherFailure(e, authMethod)
     }
+}
 
-// sshj 0.41.2's Proposal.firstMatch throws a bare TransportException with no DisconnectReason, so the
-// message is all there is to match.
-private fun Throwable.isNegotiationFailure(): Boolean =
-    generateSequence(this) { it.cause }.take(10).any {
-        it is TransportException && it.message?.startsWith("Unable to reach a settlement") == true
-    }
+// sshj 0.41.2's Proposal.firstMatch throws a TransportException with no DisconnectReason, reading
+// "Unable to reach a settlement of <list>: [ours] and [theirs]". Theirs is raw server text, so
+// nothing past <list> may reach the screen.
+private fun Throwable.negotiationFailure(): TransportException? =
+    generateSequence(this) { it.cause }.take(10)
+        .filterIsInstance<TransportException>()
+        .firstOrNull { it.message?.startsWith("Unable to reach a settlement of ") == true }
+
+private fun TransportException.serverOffersLegacy(): Boolean =
+    message.orEmpty().substringAfter("] and [", "").removeSuffix("]").split(", ").any { it in LEGACY_ALGORITHMS }
 
 private fun describeOtherFailure(e: Throwable, authMethod: AuthMethod): String =
     when {
@@ -115,7 +127,7 @@ internal fun classifyConnectFailure(e: Throwable, tunnelled: Boolean = false): F
 /** Whether retrying would fail the same way until the user changes something or answers differently. */
 internal fun needsUserAction(e: Throwable): Boolean {
     e.signRefusal()?.let { return it == SignRefusal.DECLINED || it == SignRefusal.TIMED_OUT }
-    if (e.isNegotiationFailure()) return true
+    if (e.negotiationFailure() != null) return true
     val causes = generateSequence(e) { it.cause }.take(10).toList()
     if (causes.any { (it as? SSHException)?.disconnectReason == DisconnectReason.HOST_KEY_NOT_VERIFIABLE }) return true
     // OpenSSH reports MaxAuthTries as a PROTOCOL_ERROR, so only its message tells it from a drop.
@@ -141,7 +153,7 @@ internal fun stopReason(e: Throwable, promptCancelled: Boolean): String =
         generateSequence(e) { it.cause }.take(10).any {
             (it as? SSHException)?.disconnectReason == DisconnectReason.HOST_KEY_NOT_VERIFIABLE
         } -> "The server's host key wasn't accepted."
-        e.isNegotiationFailure() -> "No algorithms in common with the server."
+        e.negotiationFailure() != null -> "No algorithms in common with the server."
         else -> "Sign-in failed."
     }
 
@@ -187,6 +199,7 @@ internal fun describeConnectFailure(e: Throwable, spec: ConnectionSpec, progress
         hop?.authMethod ?: spec.authMethod,
         hop?.allowLegacyAlgorithms ?: spec.allowLegacyAlgorithms,
         hop?.hostname,
+        savedHost = hop != null || spec.hostId != null,
     )
 }
 
@@ -206,11 +219,14 @@ internal fun connectFailureInfo(e: Throwable, spec: ConnectionSpec, progress: Co
     val kind = classifyConnectFailure(e, failed.tunnelled)
     val host = failed.hop?.hostname ?: spec.hostname
     val port = failed.hop?.port ?: spec.port
+    val negotiation = e.negotiationFailure()
+    val cause = negotiation ?: e
+    val causeMessage = if (negotiation != null) negotiation.message?.substringBefore(':') else e.message
     return ConnectFailureInfo(
         kind,
         failureHeading(kind, host, port, jumpHost = failed.hop != null, via = failed.via),
         failureBody(kind, e, failed.tunnelled, describeConnectFailure(e, spec, progress)),
-        listOfNotNull(e.javaClass.name, e.message).joinToString(": "),
+        listOfNotNull(cause.javaClass.name, causeMessage).joinToString(": "),
         failed.hop?.hostId,
     )
 }
