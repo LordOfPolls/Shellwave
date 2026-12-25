@@ -58,7 +58,7 @@ constructor(private val scriptRunner: ScriptRunner) {
         authMethod: AuthMethod,
         publicKeyLine: String,
         hops: List<ProxyHop> = emptyList(),
-        allowLegacyAlgorithms: Boolean = false,
+        allowLegacyAlgorithms: Boolean,
     ): KeyEnrolmentResult {
         val key = publicKeyLine.trim()
         require(key.isNotEmpty() && !key.contains('\n')) { "publicKeyLine must be a single non-blank line" }

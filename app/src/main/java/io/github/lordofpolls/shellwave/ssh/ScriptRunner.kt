@@ -93,7 +93,7 @@ constructor(
         authMethod: AuthMethod,
         command: String,
         hops: List<ProxyHop> = emptyList(),
-        allowLegacyAlgorithms: Boolean = false,
+        allowLegacyAlgorithms: Boolean,
     ): CaptureResult {
         val knownHosts = TofuKnownHostsVerifier(
             File(context.filesDir, KNOWN_HOSTS_FILE_NAME),
@@ -133,7 +133,7 @@ constructor(
         authMethod: AuthMethod,
         command: String,
         hops: List<ProxyHop> = emptyList(),
-        allowLegacyAlgorithms: Boolean = false,
+        allowLegacyAlgorithms: Boolean,
     ): CaptureResult {
         backgroundRefusal(runLabel, authMethod, hops)?.let {
             return CaptureResult("", "", false, false, null, error = it)
@@ -150,7 +150,7 @@ constructor(
         command: String,
         hostKeyVerifier: HostKeyVerifier,
         hops: List<ProxyHop> = emptyList(),
-        allowLegacyAlgorithms: Boolean = false,
+        allowLegacyAlgorithms: Boolean,
     ): CaptureResult =
         withContext(Dispatchers.IO) {
             SupportPreferences.recordUse(context)
