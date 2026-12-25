@@ -1,6 +1,6 @@
 package io.github.lordofpolls.shellwave.ssh
 
-import net.schmizz.sshj.transport.verification.PromiscuousVerifier
+import net.schmizz.sshj.transport.verification.HostKeyVerifier
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -9,9 +9,15 @@ import java.io.ByteArrayOutputStream
 import java.io.DataOutputStream
 import java.net.InetAddress
 import java.net.ServerSocket
+import java.security.PublicKey
 import kotlin.concurrent.thread
 
 private const val ADVICE = "Allow legacy algorithms"
+
+private val rejectAll = object : HostKeyVerifier {
+    override fun verify(hostname: String, port: Int, key: PublicKey) = false
+    override fun findExistingAlgorithms(hostname: String, port: Int): List<String> = emptyList()
+}
 
 /** Gets as far as algorithm negotiation: an ident and a KEXINIT offering only what's switched off. */
 private fun legacyOnlyServer(): ServerSocket {
@@ -57,7 +63,7 @@ private fun failureFrom(targetAllows: Boolean, jumpAllows: Boolean? = null): Pai
         val failure = runCatching {
             connectChainAndAuthenticate(
                 chain, newSshClient(chain, targetAllows), hops, "127.0.0.1", server.localPort, "u", password,
-                PromiscuousVerifier(),
+                rejectAll,
             )
         }.exceptionOrNull()!!
         failure to ConnectionSpec(
