@@ -10,7 +10,7 @@ A PR for a feature nobody agreed to is a PR that sits there.
 
 Some things are off limits:
 
-- `terminal-core/` is a byte-identical vendored copy of Termux's terminal engine. Don't modify it.
+- `terminal-core/` is a vendored copy of Termux's terminal engine. Don't modify it. `terminal-core/VENDORING.md` records where it came from.
 - Terminal gestures are frozen. Don't add or change them.
 - No accept-all host key verification, anywhere. Host keys are trust-on-first-use through the verification gate.
 - Port forwards and SOCKS5 bind to loopback by default. Binding wider is only ever the user's explicit choice.

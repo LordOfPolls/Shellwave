@@ -103,20 +103,24 @@ so its full text is reproduced per font rather than merely named:
 Third-party libraries (module :app)
 ----------------------------------------
 Compiled into the app as dependencies (see gradle/libs.versions.toml and app/build.gradle.kts),
-each under its own licence, none of which is GPLv3. The permissive ones don't require
-reproducing full licence text here (unlike the OFL fonts above and the LGPL library below,
-whose full text is in licenses/):
+each under its own licence, none of which is GPLv3. Each entry names the licence; full texts
+for the OFL fonts above and the LGPL library below are in licenses/. Both builds ship these,
+except the last entry, which is in the Google Play build only:
 
   sshj - SSH/SFTP client used for every connection this app makes
     https://github.com/hierynomus/sshj
     Licence: Apache License, Version 2.0
 
-  Bouncy Castle (bcprov-jdk18on, bcpkix-jdk18on) - cryptographic provider sshj delegates to for
+  asn-one (com.hierynomus:asn-one) - ASN.1 encoding for sshj
+    https://github.com/hierynomus/asn-one
+    Licence: Apache License, Version 2.0
+
+  Bouncy Castle (bcprov-jdk18on, bcpkix-jdk18on, bcutil-jdk18on) - cryptographic provider sshj delegates to for
   key parsing, key exchange, and host key verification
     https://www.bouncycastle.org/
     Licence: Bouncy Castle Licence (an adaptation of the MIT licence)
 
-  SLF4J Android (org.slf4j:slf4j-android) - the logging facade sshj logs through
+  SLF4J (org.slf4j:slf4j-android, slf4j-api) - the logging facade sshj logs through
     https://www.slf4j.org/
     Licence: MIT License
 
@@ -125,11 +129,72 @@ whose full text is in licenses/):
     https://github.com/Rosemoe/sora-editor
     Licence: LGPL-2.1-or-later - full text in licenses/LGPL-2.1.txt
 
+  Eclipse TM4E - TextMate grammar engine, compiled into sora-editor's language-textmate
+    https://github.com/eclipse-tm4e/tm4e
+    Source of the bundled copy:
+    https://github.com/Rosemoe/sora-editor/tree/0.24.7/language-textmate/src/main/java/org/eclipse/tm4e
+    Licence: Eclipse Public License 2.0 (https://www.eclipse.org/legal/epl-2.0/)
+    Much of it is translated from vscode-textmate (Copyright (C) Microsoft Corporation) and
+    GitHub's original (Copyright (c) 2013 GitHub Inc.), both MIT
+
+  Joni and JCodings (org.jruby.joni:joni, org.jruby.jcodings:jcodings) - regular expressions and
+  character encodings for the grammar engine
+    https://github.com/jruby/joni
+    https://github.com/jruby/jcodings
+    Licence: MIT License
+
+  SnakeYAML Engine (org.snakeyaml:snakeyaml-engine) - YAML parsing for the grammar engine
+    https://bitbucket.org/snakeyaml/snakeyaml-engine
+    Licence: Apache License, Version 2.0
+
+  Gson (com.google.code.gson:gson) - JSON parsing for the grammar engine
+    https://github.com/google/gson
+    Licence: Apache License, Version 2.0
+
+  Material Components for Android (com.google.android.material:material)
+    https://github.com/material-components/material-components-android
+    Licence: Apache License, Version 2.0
+
+  Kotlin standard library, kotlinx.coroutines and kotlinx.serialization
+    https://github.com/JetBrains/kotlin
+    https://github.com/Kotlin/kotlinx.coroutines
+    https://github.com/Kotlin/kotlinx.serialization
+    Licence: Apache License, Version 2.0
+
+  Dagger / Hilt
+    https://github.com/google/dagger
+    Licence: Apache License, Version 2.0
+
+  Annotation and interface libraries (JSR-305, Error Prone annotations, JSpecify, JetBrains
+  annotations, javax.inject, jakarta.inject, Guava ListenableFuture)
+    Licence: Apache License, Version 2.0
+
+  Eclipse JDT annotations (org.eclipse.jdt:org.eclipse.jdt.annotation)
+    https://github.com/eclipse-jdt/eclipse.jdt.core
+    Licence: Eclipse Public License 2.0 (https://www.eclipse.org/legal/epl-2.0/)
+
+  desugar_jdk_libs - OpenJDK-derived implementations of newer Java APIs
+    https://github.com/google/desugar_jdk_libs
+    Licence: GNU General Public License, version 2, with the Classpath Exception
+    Its configuration artifact (desugar_jdk_libs_configuration, Copyright (c) 2016 the R8 project
+    authors) is under the 3-clause BSD licence
+
+  Protocol Buffers, as repackaged in androidx.glance:glance-appwidget-external-protobuf and
+  androidx.datastore:datastore-preferences-core
+    https://github.com/protocolbuffers/protobuf
+    Licence: BSD 3-Clause
+
   AndroidX / Jetpack (Compose UI, Material 3, Material 3 Adaptive, Room, Hilt/Dagger, Glance,
-  Biometric, Window, Fragment, Activity, Core, Lifecycle) - the UI toolkit and platform libraries
-  this app is built on
+  Biometric, Window, Fragment, Activity, Core, Lifecycle and their androidx dependencies) - the
+  UI toolkit and platform libraries this app is built on
     https://developer.android.com/jetpack
     Licence: Apache License, Version 2.0
+
+  Google Play build only - Play Billing (com.android.billingclient) and the Google libraries it
+  brings in
+    Play Billing and Google Play services (base, basement, location, places-placereport, tasks):
+    Android Software Development Kit License - https://developer.android.com/studio/terms.html
+    Data Transport and Firebase Encoders: Apache License, Version 2.0
 
 TextMate grammars and themes (module :app)
 ----------------------------------------

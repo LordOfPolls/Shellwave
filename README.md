@@ -109,9 +109,9 @@ to check.
 
 Writing a VT parser from scratch is a fine way to lose a year, so this one is borrowed.
 
-`:terminal-core` contains twelve files from termux-app's `terminal-emulator` module, ten of them
-byte-identical to upstream. `TerminalRenderer.kt` in `:app` is a Kotlin port of upstream's
-`TerminalRenderer.java`. The package is left as `com.termux.terminal` so the vendored files stay a
+`:terminal-core` contains twelve files from termux-app's `terminal-emulator` module. One is edited
+to build without the pty code, and most of the others are reformatted. `TerminalRenderer.kt` in
+`:app` is a Kotlin port of upstream's `TerminalRenderer.java`. The package is left as `com.termux.terminal` so the vendored files stay a
 mergeable diff.
 
 `terminal-core/VENDORING.md` records the upstream commit, the file list and the edits made. The

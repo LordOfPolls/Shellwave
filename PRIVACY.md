@@ -1,80 +1,97 @@
 # Privacy Policy for Shellwave
 
-**Last updated:** 25 August 2026
+**Last updated:** 25 December 2026
 
 Shellwave ("the app") is an SSH client for Android. This policy explains what
 data the app handles and, just as importantly, what it does not.
 
 ## Summary
 
-Shellwave does not collect, transmit, or share any of your data. It has no
-analytics, no crash reporting, no advertising, and no account system. All
-data you enter — hosts, credentials, scripts, settings — stays on your
-device, encrypted at rest, unless you explicitly export or share it yourself.
+The developer doesn't collect any of your data.
+Shellwave has no analytics, no crash reporting, no advertising, no account system and no backend server.
+What you enter stays on your device unless you send it to a server you chose, or export or share it.
+Saved credentials are encrypted. Most other data isn't, see below.
+The Google Play build also includes Google Play Billing.
 
 ## Data the app stores
 
-Everything below is stored **locally on your device only**, in a local
-database and the Android Keystore. None of it is sent to the developer or
-any third party.
+All of it is stored on your device, in the app's private storage.
 
-- **Host details** you add (hostname, port, username, nicknames, per-host
-  settings such as terminal profile or colour scheme).
-- **Credentials** (passwords and/or private keys) you choose to save for a
-  host, encrypted using Android's hardware-backed Keystore. Access to saved
-  credentials can be gated behind your device's biometric/lock-screen
-  authentication.
-- **Scripts and automation triggers** you create for running commands on
-  your hosts.
-- **App preferences**, such as key bar layouts and terminal bell settings.
-- **A count of connections and script runs**, used for one thing only: deciding
-  when to offer the optional one-time supporter purchase, once. It is a number
-  on your device, it is never sent anywhere, and it stops counting as soon as
-  that prompt has been answered either way.
+**Encrypted**, with a key held in the Android Keystore:
+
+- Passwords, private keys and key passphrases you save.
+  You can also require your biometrics to unlock them.
+
+**Not encrypted by Shellwave**, so plain rows and files that rely on Android's app sandbox:
+
+- Hosts: names, addresses, ports, usernames, MAC addresses, port forwards and per-host settings,
+  plus when you last connected to each one and how many times.
+- Public keys and certificates.
+- Scripts.
+- Stored script output: what each script run printed, kept until you delete the script.
+  Values of secret script parameters are redacted first.
+  Anything else a command prints is stored as it is.
+- Known host keys.
+- A temporary copy of a remote file you open with another app, in the app's cache.
+- App preferences, including the automation token if you let other apps run scripts.
+- A count of connections and script runs, used once to decide when to offer the optional supporter purchase.
+
+Cloud backup is off, and Android's device-to-device transfer skips the database.
+That transfer can still copy preferences and known host keys to a new device.
+
+Biometric checks are done by Android.
+Shellwave only learns whether you passed, and never sees your fingerprint or face.
 
 ## Data the app transmits
 
-The app connects, over SSH, only to the hosts **you** configure. That
-network traffic goes directly from your device to the server you specified —
-it never passes through the developer or any intermediary service. Shellwave
-has no backend server of its own.
-
-The app requests local network access solely so it can reach SSH servers on
-your local network (e.g. a home server or Raspberry Pi).
+- **SSH and SFTP** to the hosts you configure, including jump hosts and port forwards.
+  Traffic goes from your device to your server, never through the developer.
+- **Reachability checks**, if you turn them on (they're off by default).
+  While the app is in the foreground, it opens a TCP connection to each saved host that has no jump host, then closes it.
+  Nothing is sent over it. Metered networks are skipped unless you allow them.
+- **Wake-on-LAN**, when you ask for it: a UDP broadcast on your local network containing the host's MAC address.
+- **Links** you choose to open go to your browser or another app.
+- **Google Play Billing**, in the Google Play build only.
+  It talks to Google to look up and make the supporter purchase, when the app starts and when you buy.
+  Google's library may send Google its own diagnostic data.
+  [Google's privacy policy](https://policies.google.com/privacy) covers that.
+  The `foss` build (F-Droid and GitHub) doesn't contain it.
 
 ## Data you choose to export
 
-If you use the app's config export/import feature, an export file
-(containing host and script configuration) is written to storage you
-choose. Sharing that file is entirely under your control — Shellwave does
-not upload it anywhere on its own.
+A config export contains your hosts, scripts and settings, including public keys and when you last connected to each host.
+It contains no passwords, private keys or script output.
+It isn't encrypted, so check your scripts for anything secret before you share it.
+Session logs and downloaded files go wherever you choose to save them.
+Shellwave doesn't upload any of these on its own.
 
 ## Third parties
 
-Shellwave does not integrate any third-party analytics, advertising, or
-tracking SDKs. It does not sell or share your data because it does not
-collect any.
+Shellwave has no third-party analytics, advertising or tracking SDKs, and doesn't sell your data.
+The one third-party service is Google Play Billing, described above.
 
 ## Permissions
 
-- **Internet / Local network access** — to establish SSH connections to
-  hosts you configure.
-- **Foreground service** — to keep SSH sessions and automations running
-  while the app is backgrounded.
-- **Notifications** — to alert you about session status and automation
-  results.
-- **Vibrate** — for haptic feedback (e.g. terminal bell).
+- **Internet and local network access**: SSH connections, reachability checks and Wake-on-LAN.
+- **Network state**: to tell whether the network is metered before a reachability check.
+- **Biometrics** (`USE_BIOMETRIC`, `USE_FINGERPRINT`): to unlock credentials you protected that way.
+- **Foreground service**: to keep sessions and script runs going in the background.
+- **Notifications**: session status and script results.
+- **Vibrate**: haptic feedback, such as the terminal bell.
+- **Wake lock and run at startup**: added by Android's WorkManager library, which the home screen widgets use.
+- **Billing**, in the Google Play build only: the supporter purchase.
 
 ## Data deletion
 
-Because all data lives only on your device, uninstalling the app (or
-deleting individual hosts/credentials within it) permanently removes that
-data. There is nothing stored elsewhere to delete.
+Uninstalling Shellwave, or clearing its data in Android settings, removes everything the app stores.
+Deleting a host also removes its saved password, unless another host uses it.
+SSH keys stay until you delete them on the Keys screen.
+Passwords you replaced in version 1.12.0 or earlier can remain on your device until you clear the app's data.
+Files you exported or downloaded stay where you put them.
 
 ## Children's privacy
 
-Shellwave is not directed at children and does not knowingly collect data
-from anyone, including children, since it collects no data at all.
+Shellwave is not directed at children, and the developer collects no data from anyone, including children.
 
 ## Changes to this policy
 
