@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+cd "$(git rev-parse --show-toplevel)"
 
 # Usage: check-invariants.sh <base-ref> | check-invariants.sh --cached
 #

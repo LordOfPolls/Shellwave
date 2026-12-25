@@ -24,6 +24,9 @@ check "clean tree" 0 --cached
 
 echo y >> terminal-core/x && git add terminal-core/x
 check "staged terminal-core change" 1 --cached
+set +e; (cd app && ../check-invariants.sh --cached >/dev/null 2>&1); got=$?; set -e
+[[ "$got" == 1 ]] || { echo "FAIL: run from a subdirectory (want 1, got $got)" >&2; exit 1; }
+echo "ok: run from a subdirectory"
 git reset -q
 git checkout -q -- terminal-core/x
 
