@@ -59,6 +59,7 @@ data class ImportedSettings(
     val exactSchemeColours: Boolean? = null,
     val bellMode: BellMode? = null,
     val remoteClipboard: Boolean? = null,
+    val hideScreenContents: Boolean? = null,
     val fullWidthTerminal: Boolean? = null,
     val hideKeyBarWithKeyboard: Boolean? = null,
     val reachabilityEnabled: Boolean? = null,
@@ -277,6 +278,7 @@ private fun JSONObject?.toImportedSettings(): ImportedSettings {
         exactSchemeColours = booleanOrNull("exactSchemeColours"),
         bellMode = enumOrNull(stringOrNull("bellMode")),
         remoteClipboard = booleanOrNull("remoteClipboard"),
+        hideScreenContents = booleanOrNull("hideScreenContents"),
         fullWidthTerminal = booleanOrNull("fullWidthTerminal"),
         hideKeyBarWithKeyboard = booleanOrNull("hideKeyBarWithKeyboard"),
         reachabilityEnabled = booleanOrNull("reachabilityEnabled"),
@@ -439,6 +441,7 @@ constructor(
         settings.exactSchemeColours?.let { AppearancePreferences.setExactSchemeColours(context, it) }
         settings.bellMode?.let { BellPreferences.set(context, it) }
         settings.remoteClipboard?.let { PrivacyPreferences.setRemoteClipboardAllowed(context, it) }
+        settings.hideScreenContents?.let { PrivacyPreferences.setHideScreenContents(context, it) }
         settings.fullWidthTerminal?.let {
             SessionLayoutPreferences.setFullWidthTerminal(context, it)
         }

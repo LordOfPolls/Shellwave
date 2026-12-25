@@ -208,6 +208,7 @@ constructor(
             "exactSchemeColours" to AppearancePreferences.getExactSchemeColours(context),
             "bellMode" to BellPreferences.get(context).name,
             "remoteClipboard" to PrivacyPreferences.remoteClipboardAllowed(context),
+            "hideScreenContents" to PrivacyPreferences.hideScreenContents(context),
             "fullWidthTerminal" to SessionLayoutPreferences.getFullWidthTerminal(context),
             "hideKeyBarWithKeyboard" to SessionLayoutPreferences.getHideKeyBarWithKeyboard(context),
             "reachabilityEnabled" to ReachabilityPreferences.isEnabled(context),

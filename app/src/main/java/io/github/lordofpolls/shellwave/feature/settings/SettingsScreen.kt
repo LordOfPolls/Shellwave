@@ -40,8 +40,10 @@ import io.github.lordofpolls.shellwave.BuildConfig
 import io.github.lordofpolls.shellwave.core.billing.SupporterState
 import io.github.lordofpolls.shellwave.core.billing.SupporterTier
 import io.github.lordofpolls.shellwave.core.prefs.ColourTheme
+import io.github.lordofpolls.shellwave.core.prefs.PrivacyPreferences
 import io.github.lordofpolls.shellwave.core.prefs.ReachabilityInterval
 import io.github.lordofpolls.shellwave.core.prefs.ThemeMode
+import io.github.lordofpolls.shellwave.core.prefs.rememberPrefState
 import io.github.lordofpolls.shellwave.service.ACTION_RUN_SCRIPT
 import io.github.lordofpolls.shellwave.service.EXTRA_SCRIPT_ID
 import io.github.lordofpolls.shellwave.service.EXTRA_TOKEN
@@ -55,9 +57,6 @@ import java.time.LocalDate
  *
  * Sections and not cards: a `titleSmall` header already groups its items, and a `Card` would spend
  * height drawing a container around that.
- *
- * There is no Security group: host key trust is per host and biometric gating is per credential, so
- * it would be empty.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -89,6 +88,8 @@ fun SettingsScreen(
     modifier: Modifier = Modifier,
 ) {
     val uriHandler = LocalUriHandler.current
+    val context = LocalContext.current
+    val hideScreenContents by rememberPrefState { PrivacyPreferences.hideScreenContents(it) }
     Scaffold(
         modifier = modifier,
         // MainActivity's Scaffold already applied the system bar insets without consuming them.
@@ -189,6 +190,15 @@ fun SettingsScreen(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
+
+            SettingsSectionHeader("Privacy")
+
+            SettingsSwitch(
+                title = "Hide screen contents",
+                description = "Blocks screenshots and screen recording, including your own, and blanks the Recents preview.",
+                checked = hideScreenContents,
+                onCheckedChange = { PrivacyPreferences.setHideScreenContents(context, it) },
+            )
 
             SettingsSectionHeader("Automation")
 

@@ -1,5 +1,6 @@
 package io.github.lordofpolls.shellwave
 
+import android.view.WindowManager
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.TextButton
 import android.Manifest
@@ -76,6 +77,7 @@ import io.github.lordofpolls.shellwave.core.net.HostReachabilityProbe
 import io.github.lordofpolls.shellwave.core.net.sendMagicPacket
 import io.github.lordofpolls.shellwave.core.prefs.AppearancePreferences
 import io.github.lordofpolls.shellwave.core.prefs.AutomationPreferences
+import io.github.lordofpolls.shellwave.core.prefs.PrivacyPreferences
 import io.github.lordofpolls.shellwave.core.prefs.ReachabilityPreferences
 import io.github.lordofpolls.shellwave.core.prefs.SupportPreferences
 import io.github.lordofpolls.shellwave.core.prefs.rememberPrefState
@@ -328,6 +330,7 @@ class MainActivity : FragmentActivity() {
         super.onCreate(savedInstanceState)
         scriptRunController.attach(this)
         enableEdgeToEdge()
+        applyScreenPrivacy(PrivacyPreferences.hideScreenContents(this))
         // A recreated Activity still holds the launch intent, which has already been acted on.
         if (savedInstanceState == null) handleIntent(intent)
 
@@ -374,6 +377,8 @@ class MainActivity : FragmentActivity() {
         }
 
         setContent {
+            val hideScreenContents by rememberPrefState { PrivacyPreferences.hideScreenContents(it) }
+            LaunchedEffect(hideScreenContents) { applyScreenPrivacy(hideScreenContents) }
             // Disk stays the source of truth; rememberPrefState re-reads on any change.
             val colourTheme by rememberPrefState { AppearancePreferences.getColourTheme(it) }
             val themeMode by rememberPrefState { AppearancePreferences.getThemeMode(it) }
@@ -1484,6 +1489,14 @@ class MainActivity : FragmentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         handleIntent(intent)
+    }
+
+    private fun applyScreenPrivacy(hide: Boolean) {
+        if (hide) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        } else {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        }
     }
 
     /** Cold start (via [onCreate]) and warm relaunch (via [onNewIntent]) both funnel through here. */
