@@ -51,6 +51,7 @@ private class ProxyChainFakeCredentialDao : CredentialDao {
         passphraseCiphertext: ByteArray?,
     ) = TODO()
     override suspend fun setConfirmEachSignature(id: Long, on: Boolean) = TODO()
+    override suspend fun deleteUnusedPasswords(before: Long): Unit = TODO()
     override suspend fun delete(credential: CredentialEntity) = TODO()
 }
 

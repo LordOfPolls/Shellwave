@@ -70,6 +70,7 @@ private class CredentialRows(val rows: MutableMap<Long, CredentialEntity>) : Cre
         passphraseCiphertext: ByteArray?,
     ) = TODO()
     override suspend fun setConfirmEachSignature(id: Long, on: Boolean) = TODO()
+    override suspend fun deleteUnusedPasswords(before: Long): Unit = TODO()
     override suspend fun delete(credential: CredentialEntity) {
         rows.remove(credential.id)
     }

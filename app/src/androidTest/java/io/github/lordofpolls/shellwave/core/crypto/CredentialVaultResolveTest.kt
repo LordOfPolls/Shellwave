@@ -62,6 +62,7 @@ private class FakeCredentialDao : CredentialDao {
         rows[id]?.let { rows[id] = it.copy(confirmEachSignature = on) }
     }
 
+    override suspend fun deleteUnusedPasswords(before: Long): Unit = TODO()
     override suspend fun delete(credential: CredentialEntity) {
         rows.remove(credential.id)
     }

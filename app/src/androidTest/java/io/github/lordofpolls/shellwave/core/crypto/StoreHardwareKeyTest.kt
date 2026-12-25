@@ -35,6 +35,7 @@ private class ThrowingInsertDao : CredentialDao {
         passphraseCiphertext: ByteArray?,
     ) = Unit
     override suspend fun setConfirmEachSignature(id: Long, on: Boolean) = Unit
+    override suspend fun deleteUnusedPasswords(before: Long): Unit = TODO()
     override suspend fun delete(credential: CredentialEntity) = Unit
 }
 

@@ -71,6 +71,8 @@ class ShellwaveApplication : Application() {
                     .toSet()
                 sweepOrphanedHardwareKeys(referenced, startedAt)
             }
+            runCatching { credentialDao.deleteUnusedPasswords(startedAt) }
+                .onFailure { Log.w(TAG, "failed to remove passwords no host uses", it) }
             runCatching { terminalProfileDao.detachDefaultFromHosts() }
                 .onFailure { Log.w(TAG, "failed to detach hosts from the default profile", it) }
             runCatching { colorSchemeDao.detachDefaultFromHosts() }

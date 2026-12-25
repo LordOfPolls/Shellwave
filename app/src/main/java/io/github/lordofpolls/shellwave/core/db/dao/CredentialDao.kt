@@ -51,4 +51,11 @@ interface CredentialDao {
 
     @Delete
     suspend fun delete(credential: CredentialEntity)
+
+    /** [before] spares a password sealed by a save whose host row isn't inserted yet. */
+    @Query(
+        "DELETE FROM credentials WHERE type = 'PASSWORD' AND createdAt < :before " +
+            "AND NOT EXISTS (SELECT 1 FROM hosts WHERE hosts.credentialId = credentials.id)",
+    )
+    suspend fun deleteUnusedPasswords(before: Long)
 }
