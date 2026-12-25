@@ -165,45 +165,47 @@ fun AddEditHostScreen(
     val clipboard = LocalClipboard.current
 
     // Keyed on existing?.id, never plain remember - see this screen's doc.
-    var label by rememberFormState(existing?.id) { existing?.label.orEmpty() }
-    var hostname by rememberFormState(existing?.id) { existing?.hostname.orEmpty() }
-    var port by rememberFormState(existing?.id) { (existing?.port ?: 22).toString() }
-    var username by rememberFormState(existing?.id) { existing?.username.orEmpty() }
-    var requireBiometric by rememberFormState(existing?.id) { false }
-    var resilientSession by rememberFormState(existing?.id) { existing?.resilientSession ?: false }
-    var macAddress by rememberFormState(existing?.id) { existing?.macAddress.orEmpty() }
-    var agentForwarding by rememberFormState(existing?.id) { existing?.agentForwarding ?: false }
-    var allowLegacyAlgorithms by rememberFormState(existing?.id) { existing?.allowLegacyAlgorithms ?: false }
-    var agentKeyIds by rememberFormState(existing?.id) {
+    // One safe call, not one per field: each repeat multiplies the compiler's data-flow work here.
+    val formKey = existing?.id
+    var label by rememberFormState(formKey) { existing?.label.orEmpty() }
+    var hostname by rememberFormState(formKey) { existing?.hostname.orEmpty() }
+    var port by rememberFormState(formKey) { (existing?.port ?: 22).toString() }
+    var username by rememberFormState(formKey) { existing?.username.orEmpty() }
+    var requireBiometric by rememberFormState(formKey) { false }
+    var resilientSession by rememberFormState(formKey) { existing?.resilientSession ?: false }
+    var macAddress by rememberFormState(formKey) { existing?.macAddress.orEmpty() }
+    var agentForwarding by rememberFormState(formKey) { existing?.agentForwarding ?: false }
+    var allowLegacyAlgorithms by rememberFormState(formKey) { existing?.allowLegacyAlgorithms ?: false }
+    var agentKeyIds by rememberFormState(formKey) {
         existing?.let { decodeAgentKeyIds(it.agentKeyIdsJson) } ?: emptyList()
     }
     val storedKeysOrNull by credentialDao.observeAll().collectAsState<List<CredentialEntity>, List<CredentialEntity>?>(initial = null)
     val storedKeys = storedKeysOrNull.orEmpty()
     val hardwareLevels = rememberHardwareLevels(storedKeys)
-    var storedKeyId by rememberFormState<Long?>(existing?.id) { null }
+    var storedKeyId by rememberFormState<Long?>(formKey) { null }
     var detectingMac by remember { mutableStateOf(false) }
-    var overrideEditor by rememberFormState<OverrideEditor?>(existing?.id) { null }
+    var overrideEditor by rememberFormState<OverrideEditor?>(formKey) { null }
 
     // Held here until Save, so Discard leaves the stored rows alone. "Loaded" separates "no override"
     // from "not read yet", which Save must not take for a removal.
-    var profileLoaded by rememberFormState(existing?.id) { false }
-    var profileDraft by rememberFormState<List<Any?>?>(existing?.id) { null }
-    var schemeLoaded by rememberFormState(existing?.id) { false }
-    var schemeDraft by rememberFormState<List<Any?>?>(existing?.id) { null }
+    var profileLoaded by rememberFormState(formKey) { false }
+    var profileDraft by rememberFormState<List<Any?>?>(formKey) { null }
+    var schemeLoaded by rememberFormState(formKey) { false }
+    var schemeDraft by rememberFormState<List<Any?>?>(formKey) { null }
     val terminalProfileOverride = profileDraft?.let(::terminalProfileFromDraft)
     val colorSchemeOverride = schemeDraft?.let(::colorSchemeFromDraft)
     // The key bar points at one of the shared named layouts - a plain id, and no row this screen
     // owns.
-    var keyBarLayoutId by rememberFormState(existing?.id) { existing?.keyBarLayoutId }
+    var keyBarLayoutId by rememberFormState(formKey) { existing?.keyBarLayoutId }
     // Null means "connect directly". Cycle prevention stops at excluding this host itself: a
     // multi-hop cycle can only be seen by walking the whole chain, which resolveProxyChain already
     // does at connect time with a clear error.
-    var proxyJumpHostId by rememberFormState(existing?.id) { existing?.proxyJumpHostId }
+    var proxyJumpHostId by rememberFormState(formKey) { existing?.proxyJumpHostId }
     val allHosts by hostDao.observeAll().collectAsState(initial = emptyList())
-    var groupId by rememberFormState(existing?.id) { existing?.groupId }
-    var color by rememberFormState(existing?.id) { existing?.color }
-    var newGroupDialog by rememberFormState(existing?.id) { false }
-    var customColorDialog by rememberFormState(existing?.id) { false }
+    var groupId by rememberFormState(formKey) { existing?.groupId }
+    var color by rememberFormState(formKey) { existing?.color }
+    var newGroupDialog by rememberFormState(formKey) { false }
+    var customColorDialog by rememberFormState(formKey) { false }
     val groups by groupDao.observeAll().collectAsState(initial = emptyList())
 
     LaunchedEffect(existing?.id) {
@@ -277,14 +279,14 @@ fun AddEditHostScreen(
     // Seeded from the stored credential's own certificate when editing (see the LaunchedEffect
     // below); certificateTouched tracks whether the user actually picked or cleared one this
     // session, so save() knows whether to write it back at all.
-    var importedCertificate by rememberFormState<String?>(existing?.id) { null }
-    var certificateTouched by rememberFormState(existing?.id) { false }
+    var importedCertificate by rememberFormState<String?>(formKey) { null }
+    var certificateTouched by rememberFormState(formKey) { false }
     var certificateError by remember { mutableStateOf<String?>(null) }
     var certificateNote by remember { mutableStateOf<String?>(null) }
     var certificateDropped by remember { mutableStateOf(false) }
     // The stored key's own public line, for the ed25519 certificate note when editing without
     // having re-typed the key (so importedPublicKeyPreview is still empty).
-    var existingPublicKeyText by rememberFormState<String?>(existing?.id) { null }
+    var existingPublicKeyText by rememberFormState<String?>(formKey) { null }
 
     var generatedKey by remember { mutableStateOf<GeneratedKey?>(null) }
     var generatingKey by remember { mutableStateOf(false) }
@@ -293,7 +295,7 @@ fun AddEditHostScreen(
 
     // A config import creates credentials with no sealed secret, and this is the screen that fills
     // one in. Assumed present until described, so an existing host never flashes the notice below.
-    var storedSecretPresent by rememberFormState(existing?.id) { true }
+    var storedSecretPresent by rememberFormState(formKey) { true }
 
     LaunchedEffect(existing?.credentialId) {
         val credentialId = existing?.credentialId ?: return@LaunchedEffect
