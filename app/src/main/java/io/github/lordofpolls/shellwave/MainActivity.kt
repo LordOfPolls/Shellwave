@@ -58,7 +58,6 @@ import dagger.hilt.android.AndroidEntryPoint
 import io.github.lordofpolls.shellwave.core.billing.SupporterBilling
 import io.github.lordofpolls.shellwave.core.billing.SupporterState
 import io.github.lordofpolls.shellwave.core.crypto.BiometricGate
-import io.github.lordofpolls.shellwave.core.crypto.CredentialType
 import io.github.lordofpolls.shellwave.core.crypto.CredentialVault
 import io.github.lordofpolls.shellwave.core.crypto.isBiometricCancellation
 import io.github.lordofpolls.shellwave.core.db.dao.ColorSchemeDao

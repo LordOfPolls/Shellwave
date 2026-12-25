@@ -272,11 +272,6 @@ internal class FileTransferController internal constructor(private val scope: Co
         picker.request()
     }
 
-    fun dismissUploadSourcePrompt() {
-        uploadSourcePrompt = null
-        uploadInitialDirectory = null
-    }
-
     /** Reads and clears [uploadSourcePrompt] itself, so the picker's result callback only has to pass what the picker returned. */
     fun uploadSourcePicked(source: Uri?, sourceName: String) {
         val connection = uploadSourcePrompt

@@ -197,11 +197,9 @@ dependencies {
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.compose.ui)
     implementation(libs.androidx.compose.ui.graphics)
-    implementation(libs.androidx.compose.ui.tooling.preview)
     implementation(libs.androidx.compose.material3)
     implementation(libs.androidx.compose.material.icons.extended)
     implementation(libs.androidx.activity.compose)
-    debugImplementation(libs.androidx.compose.ui.tooling)
 
     implementation(libs.androidx.core)
     implementation(libs.androidx.lifecycle.process)
@@ -250,7 +248,7 @@ dependencies {
     // android.jar, and isReturnDefaultValues above makes it answer null instead of throwing -
     // which surfaces as an NPE inside `ScriptModel.encodeParams` that reads like a real bug.
     testImplementation(libs.json)
-    androidTestImplementation(libs.androidx.espresso.core)
     androidTestImplementation(libs.androidx.junit)
+    androidTestImplementation(libs.androidx.test.runner)
     androidTestImplementation(libs.androidx.room.testing)
 }
