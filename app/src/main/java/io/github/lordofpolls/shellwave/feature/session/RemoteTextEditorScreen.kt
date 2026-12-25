@@ -53,6 +53,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.res.ResourcesCompat
 import io.github.lordofpolls.shellwave.R
+import io.github.lordofpolls.shellwave.core.prefs.PrivacyPreferences
+import io.github.lordofpolls.shellwave.core.prefs.rememberPrefState
 import io.github.lordofpolls.shellwave.ssh.RemoteFileChanged
 import io.github.lordofpolls.shellwave.ssh.RemoteFileNotText
 import io.github.lordofpolls.shellwave.ssh.RemoteText
@@ -71,6 +73,7 @@ import io.github.rosemoe.sora.langs.textmate.registry.ThemeRegistry
 import io.github.rosemoe.sora.langs.textmate.registry.model.ThemeModel
 import io.github.rosemoe.sora.langs.textmate.registry.provider.AssetsFileResolver
 import io.github.rosemoe.sora.widget.CodeEditor
+import io.github.rosemoe.sora.widget.component.Magnifier
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -155,6 +158,12 @@ fun RemoteTextEditorScreen(
                 if (it.action != ContentChangeEvent.ACTION_SET_NEW_TEXT) dirty = text.toString() != loaded?.text
             }
         }
+    }
+
+    // The magnifier is a popup window of its own, so FLAG_SECURE on the activity doesn't cover it.
+    val hideScreenContents by rememberPrefState { PrivacyPreferences.hideScreenContents(it) }
+    LaunchedEffect(hideScreenContents) {
+        editor.getComponent(Magnifier::class.java).isEnabled = !hideScreenContents
     }
 
     fun applyTheme(dark: Boolean) {
