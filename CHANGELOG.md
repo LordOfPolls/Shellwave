@@ -1,6 +1,86 @@
 # Changelog
 
 
+## 1.13.0 - 2026-12-25
+
+### New
+- Status panel, kept screen on drop and disabled input while there is no shell
+- Show connection steps and name the host that failed
+- Add a switch for server clipboard copies
+- Add a switch to hide screen contents
+- Gate legacy SSH algorithms behind a per-host switch
+
+### Fixed
+- Resize a new session when the keyboard opens during connect
+- Show the selected session's terminal after a tab switch
+- Install keys intact whatever the login shell or last line
+- Keep a pushed key and its result across rotation
+- Bound the connect and stop an attempt when its tab closes
+- Retry a saved host with its current settings
+- Never carry agent consent to another host, and tighten the status UI
+- Stop forwarding keys once the saved host is deleted
+- Keep per-host overrides from becoming the app-wide default
+- Stop a stale log sink failure from clearing its successor
+- Keep the last column on screen and taps on the cell under the finger
+- Report a session closed mid-connect instead of waiting forever
+- Stop opening the SOCKS5 channel twice
+- Keep forwards alive past a refused target and off the shared IO pool
+- Treat a new key type on a known host as a mismatch
+- Notice dead connections and time out silent servers
+- Let the capture timeout return while the command still runs
+- Stop cancelled copies, survive directory downloads and keep remote file modes
+- Replace the target when an overwriting rename is confirmed
+- Stop auto-reconnecting on failures only the user can fix
+- Keep session state right when a drop or close races a connect
+- Say when a forward's port is below what Android allows
+- Name the jump host on its keyboard-interactive prompts
+- Stop a close from racing the last client or session as it leaves
+- End the retries after a cancelled prompt or too many failures, and say so
+- Reject config rows that would crash or misconnect the app
+- Do not carry network exposure or automation in from a file
+- Reject out-of-range ports and trim hostnames
+- Mask passphrase keyboards and label the tunnel and import checkboxes
+- Read a bare IPv6 address as a host in quick connect
+- Keep terminal edits from racing the stored defaults
+- Ignore a second tap while a save or import is running
+- Generate and parse keys off the main thread
+- Import SSH config in one transaction and report dropped jump hosts
+- Write override profile and scheme only when the host is saved
+- Delete credentials and override rows nothing uses any more
+- Keep the tapped session selected across rotation and navigation
+- Survive a script being deleted while it runs
+- Keep queued background runs and drop unused trigger credentials
+- Scroll long run dialogs, flag a missing exit status, mask secret input
+- Let TalkBack reach a row's options and hear its state, size and date
+- Follow the live connection for session logging
+- Don't blame the server for a file our own failed save changed
+- Keep a script run alive when the activity is recreated
+- Act on launch intents and ask for network access only on a fresh start
+- Keep transfers and picker results across activity recreation
+- Upload into an existing directory instead of over its path
+- Delete a new file when its download fails or is cancelled
+- Remove passwords that no host uses at startup
+- Only suggest legacy algorithms when the server offers one
+- Build the SSH client in connect so early calls can't fix its algorithms
+- Keep the stored legacy switch when the host has been deleted
+- Disable the editor magnifier while screen contents are hidden
+
+### Internal
+- Pin actions to commit SHAs and verify the git-cliff download
+- Check pull requests against their base and compile every source set
+- Drop unused dependencies and dead code
+- Allow corrections to terminal-core/VENDORING.md
+- Catch terminal-core files whose names git quotes
+- Require the legacy switch on capture runs
+- Read the host form key once to cut Kotlin compile time
+- Run the invariant check from the repository root
+
+### Documentation
+- Match the privacy policy and notices to what ships
+- Correct how terminal-core differs from upstream
+
+[Every commit in this release](https://github.com/LordOfPolls/Shellwave/compare/1.12.0...1.13.0)
+
 ## 1.12.0 - 2026-12-06
 
 ### New

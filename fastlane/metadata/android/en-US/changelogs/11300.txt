@@ -1,0 +1,12 @@
+Heads up: broken SSH algorithms (RC4, MD5, DSA, group1) are now off. If an old server stops connecting, turn on "Allow legacy algorithms" for that host.
+
+New:
+- See each connection step, and which host failed
+- Hide screen contents from screenshots and Recents
+- Stop servers writing to your clipboard
+
+Fixed:
+- SOCKS5 and port forwards drop far less
+- Transfers and scripts survive rotation
+- Failed downloads no longer leave partial files
+- Unused saved passwords are removed
