@@ -33,6 +33,10 @@ echo y >> terminal-core/x && git add terminal-core/x
 check "VENDORING.md alongside an engine change" 1 --cached
 git reset -q
 rm terminal-core/VENDORING.md
+echo z > 'terminal-core/é.java' && git add 'terminal-core/é.java'
+check "filename git would quote" 1 --cached
+git reset -q
+rm 'terminal-core/é.java'
 git checkout -q -- terminal-core/x
 
 echo 'db.fallbackToDestructiveMigration() // `fallbackToDestructiveMigration`' > app/src/main/java/A.kt

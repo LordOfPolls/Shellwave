@@ -6,16 +6,16 @@ set -euo pipefail
 # CI passes github.event.before / pull_request.base.sha; a missing, all-zero, or unreachable
 # base (new branch, force push) falls back to the merge-base with origin/master.
 if [[ "${1:-}" == "--cached" ]]; then
-    changed=$(git diff --cached --no-renames --name-only)
+    range=(--cached)
 else
     base="${1:-}"
     if [[ -z "$base" ]] || [[ "$base" =~ ^0+$ ]] || ! git cat-file -e "$base^{commit}" 2>/dev/null; then
         base=$(git merge-base origin/master HEAD)
     fi
-    changed=$(git diff --no-renames --name-only "$base"...HEAD)
+    range=("$base"...HEAD)
 fi
 
-if grep -qP '^terminal-core/(?!VENDORING\.md$)' <<<"$changed"; then
+if ! git diff --quiet --no-renames "${range[@]}" -- terminal-core ':(exclude)terminal-core/VENDORING.md'; then
     echo "terminal-core/ is vendored Termux and must not be modified" >&2
     exit 1
 fi
