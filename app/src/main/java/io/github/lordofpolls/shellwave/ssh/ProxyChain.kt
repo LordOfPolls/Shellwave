@@ -328,9 +328,11 @@ suspend fun resolveConnectionSpec(
 
 /** A reconnect reuses the stored spec, so each hop's switch has to be read again from its own host. */
 internal suspend fun ConnectionSpec.withCurrentAlgorithmSettings(hostDao: HostDao): ConnectionSpec {
-    suspend fun allowed(id: Long?) = id?.let { hostDao.getById(it) }?.allowLegacyAlgorithms == true
+    // A host deleted under its open session keeps what the session was opened with.
+    suspend fun allowed(id: Long?, stored: Boolean) =
+        id?.let { hostDao.getById(it) }?.allowLegacyAlgorithms ?: stored
     return copy(
-        allowLegacyAlgorithms = allowed(hostId),
-        proxyHops = proxyHops.map { it.copy(allowLegacyAlgorithms = allowed(it.hostId)) },
+        allowLegacyAlgorithms = allowed(hostId, allowLegacyAlgorithms),
+        proxyHops = proxyHops.map { it.copy(allowLegacyAlgorithms = allowed(it.hostId, it.allowLegacyAlgorithms)) },
     )
 }

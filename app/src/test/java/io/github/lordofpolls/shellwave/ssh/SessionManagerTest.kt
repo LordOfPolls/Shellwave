@@ -91,9 +91,15 @@ private class EmptyHostDao : HostDao {
     val countConnectCalls = AtomicInteger(0)
     val touchCalls = AtomicInteger(0)
 
+    @Volatile
+    var allowLegacy = false
+
+    @Volatile
+    var deleted = false
+
     override fun observeAll(): Flow<List<HostEntity>> = TODO("not used")
     override fun observeRecents(limit: Int): Flow<List<HostEntity>> = TODO("not used")
-    override suspend fun getById(id: Long): HostEntity? = HostEntity(
+    override suspend fun getById(id: Long): HostEntity? = if (deleted) null else HostEntity(
         id = id,
         label = null,
         hostname = "example.invalid",
@@ -102,6 +108,7 @@ private class EmptyHostDao : HostDao {
         credentialId = 1L,
         lastConnectedAt = null,
         createdAt = 0L,
+        allowLegacyAlgorithms = allowLegacy,
     )
     override suspend fun insert(host: HostEntity): Long = TODO("not used")
     override suspend fun update(host: HostEntity) = TODO("not used")
@@ -200,6 +207,12 @@ private class FakeSshConnection(
     var dialled: String? = null
 
     @Volatile
+    var allowLegacySeen: Boolean? = null
+
+    @Volatile
+    var hopsSeen: List<ProxyHop> = emptyList()
+
+    @Volatile
     var progressSink: ((Int, ConnectStep) -> Unit)? = null
 
     /** Stands in for the emulator a real connect() builds; the field has a private setter. */
@@ -225,6 +238,8 @@ private class FakeSshConnection(
     ) {
         progressSink = onProgress
         agentKeysSeen = agentKeys
+        allowLegacySeen = allowLegacyAlgorithms
+        hopsSeen = hops
         dialled = "$host:$port"
         connectStarted = true
         connectGate.await()
@@ -298,6 +313,57 @@ class SessionManagerTest {
             Long::class.javaPrimitiveType,
             Boolean::class.javaPrimitiveType,
         ).apply { isAccessible = true }.invoke(manager, id, clean)
+    }
+
+    /** What connect() was told for the target and for the jump host, first connect then reconnect. */
+    private fun legacyFlagsAcrossReconnect(
+        stored: Boolean,
+        onHost: Boolean,
+        betweenConnects: (EmptyHostDao) -> Unit,
+    ): List<Pair<Boolean?, Boolean>> {
+        val tempDir = createTempDir()
+        val hostDao = EmptyHostDao().apply { allowLegacy = onHost }
+        val manager = newManager(tempDir, hostDao = hostDao)
+        val connections = CopyOnWriteArrayList<FakeSshConnection>()
+        manager.connectionFactory = { _ ->
+            FakeSshConnection(CoroutineScope(SupervisorJob() + Dispatchers.Default), FakeContext(tempDir))
+                .also { connections += it }
+        }
+        val hop = ProxyHop("jump", 22, "u", AuthMethod.Password("p"), hostId = 2, allowLegacyAlgorithms = stored)
+        val id = manager.openSession(spec().copy(hostId = 1, proxyHops = listOf(hop), allowLegacyAlgorithms = stored))
+
+        fun connect(index: Int): Pair<Boolean?, Boolean> {
+            waitUntil(message = "timed out waiting for connect() #$index") {
+                connections.size > index && connections[index].connectStarted
+            }
+            val seen = connections[index].allowLegacySeen to connections[index].hopsSeen.single().allowLegacyAlgorithms
+            connections[index].connectGate.complete(Unit)
+            waitUntil(message = "timed out waiting for CONNECTED") { summaryOf(manager, id).status == SessionStatus.CONNECTED }
+            return seen
+        }
+
+        manager.beginConnectIfNeeded(id, 80, 24, 8, 16)
+        val first = connect(0)
+        betweenConnects(hostDao)
+        handleDisconnected(manager, id, clean = true)
+        manager.reconnectNow(id)
+        return listOf(first, connect(1))
+    }
+
+    @Test
+    fun reconnect_readsTheHostsLegacySwitchAgain() {
+        assertEquals(
+            listOf(false to false, true to true),
+            legacyFlagsAcrossReconnect(stored = false, onHost = false) { it.allowLegacy = true },
+        )
+    }
+
+    @Test
+    fun reconnect_keepsTheStoredLegacySwitchWhenTheHostIsDeleted() {
+        assertEquals(
+            listOf(false to false, true to true),
+            legacyFlagsAcrossReconnect(stored = true, onHost = false) { it.deleted = true },
+        )
     }
 
     @Test
