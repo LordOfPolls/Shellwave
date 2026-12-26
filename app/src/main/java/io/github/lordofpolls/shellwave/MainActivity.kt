@@ -82,6 +82,7 @@ import io.github.lordofpolls.shellwave.core.prefs.ReachabilityPreferences
 import io.github.lordofpolls.shellwave.core.prefs.SupportPreferences
 import io.github.lordofpolls.shellwave.core.prefs.rememberPrefState
 import io.github.lordofpolls.shellwave.core.prefs.ThemeMode
+import io.github.lordofpolls.shellwave.core.review.askForReview
 import io.github.lordofpolls.shellwave.core.ui.AgentConsentRequest
 import io.github.lordofpolls.shellwave.core.ui.agentConsentRequestSaver
 import io.github.lordofpolls.shellwave.core.ui.AgentForwardingDialog
@@ -103,6 +104,7 @@ import io.github.lordofpolls.shellwave.feature.host.duplicateHost
 import io.github.lordofpolls.shellwave.feature.keys.KeysScreen
 import io.github.lordofpolls.shellwave.feature.nav.AppDestination
 import io.github.lordofpolls.shellwave.feature.nav.isNavAtRoot
+import io.github.lordofpolls.shellwave.feature.nav.sessionWentWell
 import io.github.lordofpolls.shellwave.feature.nav.popNav
 import io.github.lordofpolls.shellwave.feature.nav.useNavigationRail
 import io.github.lordofpolls.shellwave.feature.scripts.RunHistoryScreen
@@ -469,11 +471,6 @@ class MainActivity : FragmentActivity() {
                 var historyScriptId by rememberSaveable { mutableStateOf(-1L) }
                 var pendingQuickConnect by remember { mutableStateOf<QuickConnectTarget?>(null) }
                 var showSupportPrompt by remember { mutableStateOf(false) }
-                LaunchedEffect(supporterState) {
-                    if (supporterState is SupporterState.Purchasable && SupportPreferences.shouldPrompt(this@MainActivity)) {
-                        showSupportPrompt = true
-                    }
-                }
                 // Plain `remember`: a question that outlived the process that asked it would be
                 // answered blind.
                 var pendingSavedHostOffer by remember { mutableStateOf<SavedHostOffer?>(null) }
@@ -506,6 +503,25 @@ class MainActivity : FragmentActivity() {
                 val terminalOnTop = subStack.lastOrNull() == "terminal"
                 LaunchedEffect(terminalOnTop, summaries.isEmpty()) {
                     if (terminalOnTop && summaries.isEmpty()) popBack()
+                }
+                // Declared before the effect that reads it, so leaving the terminal is judged first.
+                val targetStatus = summaries.firstOrNull { it.id == targetSessionId }?.status
+                // Plain `remember`: restored after process death, it could ask at launch.
+                var sessionWentWell by remember { mutableStateOf(false) }
+                LaunchedEffect(terminalOnTop, targetStatus) {
+                    sessionWentWell = sessionWentWell(sessionWentWell, terminalOnTop, targetStatus)
+                }
+                val atRoot = isNavAtRoot(destination, subStack)
+                LaunchedEffect(atRoot) {
+                    if (!atRoot || !sessionWentWell) return@LaunchedEffect
+                    sessionWentWell = false
+                    if (SupportPreferences.shouldAskForReview(this@MainActivity)) {
+                        askForReview(this@MainActivity)
+                    } else if (supporterState is SupporterState.Purchasable &&
+                        SupportPreferences.shouldPrompt(this@MainActivity)
+                    ) {
+                        showSupportPrompt = true
+                    }
                 }
                 val screen =
                     when (subStack.lastOrNull()) {
@@ -1076,7 +1092,11 @@ class MainActivity : FragmentActivity() {
                                             fileTransferController = fileTransferController,
                                             loggingController = loggingController,
                                             hosts = hosts,
-                                            onNewSession = { selectDestination(AppDestination.HOSTS) },
+                                            onNewSession = {
+                                                // On the way to connect again, so not the moment to ask for anything.
+                                                sessionWentWell = false
+                                                selectDestination(AppDestination.HOSTS)
+                                            },
                                             onNewSessionOnHost = { connectSaved(it) },
                                             onEditHost = {
                                                 editingHostId = it

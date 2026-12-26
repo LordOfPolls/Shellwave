@@ -1,6 +1,6 @@
 # Privacy Policy for Shellwave
 
-**Last updated:** 25 December 2026
+**Last updated:** 26 December 2026
 
 Shellwave ("the app") is an SSH client for Android. This policy explains what
 data the app handles and, just as importantly, what it does not.
@@ -11,7 +11,7 @@ The developer doesn't collect any of your data.
 Shellwave has no analytics, no crash reporting, no advertising, no account system and no backend server.
 What you enter stays on your device unless you send it to a server you chose, or export or share it.
 Saved credentials are encrypted. Most other data isn't, see below.
-The Google Play build also includes Google Play Billing.
+The Google Play build also includes Google Play Billing and Google Play In-App Review.
 
 ## Data the app stores
 
@@ -34,7 +34,9 @@ All of it is stored on your device, in the app's private storage.
 - Known host keys.
 - A temporary copy of a remote file you open with another app, in the app's cache.
 - App preferences, including the automation token if you let other apps run scripts.
-- A count of connections and script runs, used once to decide when to offer the optional supporter purchase.
+- A count of successful connections and script runs, and when you were last asked.
+  It's used to decide when to offer the optional supporter purchase, once.
+  The Google Play build also uses it to decide when to ask for a review.
 
 Cloud backup is off, and Android's device-to-device transfer skips the database.
 That transfer can still copy preferences and known host keys to a new device.
@@ -56,6 +58,10 @@ Shellwave only learns whether you passed, and never sees your fingerprint or fac
   Google's library may send Google its own diagnostic data.
   [Google's privacy policy](https://policies.google.com/privacy) covers that.
   The `foss` build (F-Droid and GitHub) doesn't contain it.
+- **Google Play In-App Review**, in the Google Play build only.
+  It talks to the Play Store app on your device to show the review card.
+  Whatever you submit goes to Google, and Shellwave isn't told whether you left a review.
+  The `foss` build doesn't contain it.
 
 ## Data you choose to export
 
@@ -68,7 +74,7 @@ Shellwave doesn't upload any of these on its own.
 ## Third parties
 
 Shellwave has no third-party analytics, advertising or tracking SDKs, and doesn't sell your data.
-The one third-party service is Google Play Billing, described above.
+The third-party services are Google Play Billing and Google Play In-App Review, both described above.
 
 ## Permissions
 

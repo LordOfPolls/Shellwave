@@ -1,5 +1,6 @@
 package io.github.lordofpolls.shellwave.feature.nav
 
+import io.github.lordofpolls.shellwave.ssh.SessionStatus
 import androidx.window.core.layout.WindowSizeClass
 import androidx.window.core.layout.computeWindowSizeClass
 import org.junit.Assert.assertEquals
@@ -83,5 +84,22 @@ class AppDestinationTest {
     @Test
     fun `useNavigationRail is true on an expanded (tablet) width`() {
         assertTrue(useNavigationRail(windowSizeClass(1000f, 800f)))
+    }
+
+    @Test
+    fun `a session goes well when it was viewed and is connected or exited cleanly`() {
+        assertTrue(sessionWentWell(false, true, SessionStatus.CONNECTED))
+        assertTrue(sessionWentWell(false, true, SessionStatus.DISCONNECTED))
+        for (bad in listOf(SessionStatus.CONNECTING, SessionStatus.RECONNECTING, SessionStatus.FAILED)) {
+            assertFalse(sessionWentWell(true, true, bad))
+        }
+    }
+
+    @Test
+    fun `closing the tab keeps the answer, and a reconnect off screen does not restore it`() {
+        assertTrue(sessionWentWell(true, true, null))
+        assertFalse(sessionWentWell(false, true, null))
+        assertTrue(sessionWentWell(true, false, SessionStatus.CONNECTED))
+        assertFalse(sessionWentWell(false, false, SessionStatus.CONNECTED))
     }
 }

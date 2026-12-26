@@ -24,7 +24,7 @@ Some things are off limits:
 ```
 
 Work against the `foss` flavour unless your change is about billing.
-`play` adds Play Billing and nothing else.
+`play` adds Play Billing and In-App Review, and nothing else.
 
 ```sh
 ./gradlew testFossDebugUnitTest lintFossDebug compileFossDebugAndroidTestKotlin compilePlayDebugKotlin

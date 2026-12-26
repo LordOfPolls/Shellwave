@@ -8,6 +8,7 @@ import androidx.compose.material.icons.outlined.Terminal
 import androidx.compose.material.icons.outlined.VpnKey
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.window.core.layout.WindowSizeClass
+import io.github.lordofpolls.shellwave.ssh.SessionStatus
 
 /**
  * There is no Tools hub, because a destination should land on content and not a directory of links:
@@ -42,6 +43,11 @@ fun popNav(
 
 fun isNavAtRoot(destination: AppDestination, subStack: List<String>): Boolean =
     destination == AppDestination.HOSTS && subStack.isEmpty()
+
+/** [status] is null once the tab is closed, which keeps the last answer. DISCONNECTED is a clean exit; a drop is RECONNECTING. */
+fun sessionWentWell(previous: Boolean, terminalOnTop: Boolean, status: SessionStatus?): Boolean =
+    if (status == null) previous
+    else (terminalOnTop || previous) && (status == SessionStatus.CONNECTED || status == SessionStatus.DISCONNECTED)
 
 /** Off the same `WindowSizeClass` material3-adaptive uses internally. */
 fun useNavigationRail(windowSizeClass: WindowSizeClass): Boolean =

@@ -304,7 +304,6 @@ constructor(
                 size.cellHeightPx
             )
         }
-        SupportPreferences.recordUse(context)
         return id
     }
 
@@ -707,11 +706,13 @@ constructor(
             // regardless of what any concurrently-connecting sibling session did to the shared
             // template in between - see applySchemeToEntry's doc.
             applySchemeToEntry(entry, scheme)
+            // A use, for "Most used" and the support prompts alike, is the user reaching for a host; a
+            // reconnect after a drop is not one. compareAndSet because attempts can race on one entry.
+            val firstConnect = entry.connectCounted.compareAndSet(false, true)
+            if (firstConnect) SupportPreferences.recordUse(context)
             if (spec.hostId != null) {
                 hostDao.touchLastConnected(spec.hostId, System.currentTimeMillis())
-                // "Most used" is how often the user reaches for a host; a reconnect after a drop is
-                // not a use. compareAndSet because attempts can race on one entry.
-                if (entry.connectCounted.compareAndSet(false, true)) hostDao.countConnect(spec.hostId)
+                if (firstConnect) hostDao.countConnect(spec.hostId)
             }
         } catch (e: Exception) {
             val droppedKeys = !entry.connectedOnce && entry.agentKeys.isNotEmpty()

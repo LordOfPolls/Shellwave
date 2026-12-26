@@ -12,6 +12,7 @@ import io.github.lordofpolls.shellwave.core.db.dao.insertUnlessScriptDeleted
 import io.github.lordofpolls.shellwave.core.db.entities.HostEntity
 import io.github.lordofpolls.shellwave.core.db.entities.ScriptEntity
 import io.github.lordofpolls.shellwave.core.db.entities.ScriptRunEntity
+import io.github.lordofpolls.shellwave.core.prefs.SupportPreferences
 import io.github.lordofpolls.shellwave.core.util.substituteParams
 import io.github.lordofpolls.shellwave.ssh.CaptureResult
 import io.github.lordofpolls.shellwave.ssh.ConnectionSpec
@@ -269,6 +270,7 @@ internal constructor(
             )
         }
         val finishedAt = System.currentTimeMillis()
+        if (result.error == null && result.exitStatus == 0) activity?.let { SupportPreferences.recordUse(it) }
 
         // Secret param values must never be persisted. The runner never writes them itself, but the
         // remote command could have echoed one back on stdout/stderr.

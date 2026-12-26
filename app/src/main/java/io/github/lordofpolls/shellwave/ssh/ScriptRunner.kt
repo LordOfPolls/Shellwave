@@ -2,7 +2,6 @@ package io.github.lordofpolls.shellwave.ssh
 
 import android.content.Context
 import dagger.hilt.android.qualifiers.ApplicationContext
-import io.github.lordofpolls.shellwave.core.prefs.SupportPreferences
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -153,7 +152,6 @@ constructor(
         allowLegacyAlgorithms: Boolean,
     ): CaptureResult =
         withContext(Dispatchers.IO) {
-            SupportPreferences.recordUse(context)
             val chain = ProxyChain()
             val ssh = newSshClient(chain, allowLegacyAlgorithms)
             var timedOut = false

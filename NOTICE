@@ -190,10 +190,12 @@ except the last entry, which is in the Google Play build only:
     https://developer.android.com/jetpack
     Licence: Apache License, Version 2.0
 
-  Google Play build only - Play Billing (com.android.billingclient) and the Google libraries it
-  brings in
+  Google Play build only - Play Billing (com.android.billingclient), Play In-App Review
+  (com.google.android.play) and the Google libraries they bring in
     Play Billing and Google Play services (base, basement, location, places-placereport, tasks):
     Android Software Development Kit License - https://developer.android.com/studio/terms.html
+    Play In-App Review (review, review-ktx, core-common): Play Core Software Development Kit Terms
+    of Service - https://developer.android.com/guide/playcore/license
     Data Transport and Firebase Encoders: Apache License, Version 2.0
 
 TextMate grammars and themes (module :app)

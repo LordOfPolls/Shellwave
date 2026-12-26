@@ -88,8 +88,9 @@ android {
     // Play Billing is proprietary, and F-Droid will not build an app that links a proprietary
     // library - so the donation lives behind a flavour rather than in `main`. `foss` is the
     // flavour F-Droid builds (see fdroid/io.github.lordofpolls.shellwave.yml); `play` is the only
-    // one with com.android.billingclient on its classpath. The two are otherwise identical, down
-    // to the applicationId, so a user can move between the builds without reinstalling.
+    // one with com.android.billingclient or Play's in-app review on its classpath. The two are
+    // otherwise identical, down to the applicationId, so a user can move between the builds
+    // without reinstalling.
     flavorDimensions += "distribution"
 
     productFlavors {
@@ -240,6 +241,7 @@ dependencies {
 
     // play flavour only - see productFlavors above.
     "playImplementation"(libs.google.billing)
+    "playImplementation"(libs.google.play.review)
 
     coreLibraryDesugaring(libs.android.desugar.jdk.libs)
 

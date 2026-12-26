@@ -25,3 +25,6 @@
 -keepclassmembers class * extends androidx.work.InputMerger {
     <init>();
 }
+
+# review-ktx references this compile-time annotation without shipping it.
+-dontwarn com.google.android.gms.common.annotation.NoNullnessRewrite

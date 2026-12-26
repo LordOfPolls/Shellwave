@@ -79,16 +79,17 @@ terminal the full width.
 
 ## Building
 
-Two product flavours, identical but for one dependency:
+Two product flavours, identical but for Google's libraries:
 
 ```
 ./gradlew assembleFossRelease   # no proprietary dependencies - the F-Droid build
-./gradlew assemblePlayRelease   # adds Play Billing, for the optional one-time tip
+./gradlew assemblePlayRelease   # adds Play Billing, for the optional one-time tip, and In-App Review
 ```
 
 `SupporterBilling` is an interface in `:app`'s main source set with one implementation per
 flavour, so only `play` links `com.android.billingclient`.
 On `foss` the Support section of Settings does not exist.
+The `play` build also asks for a Play Store review now and then; `foss` never does.
 
 Debug builds, unit tests and lint:
 

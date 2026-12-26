@@ -292,8 +292,8 @@ class SessionManagerTest {
         portForwardDao: FakePortForwardDao = FakePortForwardDao(),
         gate: KeyboardInteractiveGate = KeyboardInteractiveGate(),
         terminalProfileDao: TerminalProfileDao = FakeTerminalProfileDao(),
+        context: Context = FakeContext(tempDir),
     ): SessionManager {
-        val context = FakeContext(tempDir)
         return SessionManager(
             context,
             hostDao,
@@ -1118,7 +1118,8 @@ class SessionManagerTest {
     fun reconnectAfterDrop_countsOnceButTouchesLastConnectedEveryAttempt() {
         val tempDir = createTempDir()
         val hostDao = EmptyHostDao()
-        val manager = newManager(tempDir, hostDao)
+        val context = FakeContext(tempDir)
+        val manager = newManager(tempDir, hostDao, context = context)
         val factoryCalls = AtomicInteger(0)
         manager.connectionFactory = { id ->
             factoryCalls.incrementAndGet()
@@ -1141,7 +1142,48 @@ class SessionManagerTest {
         assertEquals(2, factoryCalls.get())
         assertEquals(2, hostDao.touchCalls.get())
         assertEquals(1, hostDao.countConnectCalls.get())
+        assertEquals(1, useCount(context))
     }
+
+    @Test
+    fun failedConnect_isNotAUse() {
+        val tempDir = createTempDir()
+        val context = FakeContext(tempDir)
+        val manager = newManager(tempDir, context = context)
+        manager.connectionFactory = {
+            FakeSshConnection(CoroutineScope(SupervisorJob() + Dispatchers.Default), FakeContext(tempDir)).apply {
+                connectError = java.io.IOException("boom")
+                connectGate.complete(Unit)
+            }
+        }
+
+        val id = manager.openSession(spec())
+        manager.beginConnectIfNeeded(id, 80, 24, 8, 16)
+        waitUntil(message = "timed out waiting for FAILED") {
+            summaryOf(manager, id).status == SessionStatus.FAILED
+        }
+
+        assertEquals(0, useCount(context))
+    }
+
+    @Test
+    fun quickConnect_isAUse() {
+        val tempDir = createTempDir()
+        val context = FakeContext(tempDir)
+        val manager = newManager(tempDir, context = context)
+        manager.connectionFactory = {
+            FakeSshConnection(CoroutineScope(SupervisorJob() + Dispatchers.Default), FakeContext(tempDir))
+                .apply { connectGate.complete(Unit) }
+        }
+
+        val id = manager.openSession(spec().copy(hostId = null))
+        manager.beginConnectIfNeeded(id, 80, 24, 8, 16)
+
+        waitUntil(message = "quick connect was never counted") { useCount(context) == 1 }
+    }
+
+    private fun useCount(context: Context) =
+        context.getSharedPreferences("shellwave_prefs", Context.MODE_PRIVATE).getInt("support_use_count", 0)
 
     /**
      * `closeSession` must complete a still-pending keyboard-interactive prompt for that session
