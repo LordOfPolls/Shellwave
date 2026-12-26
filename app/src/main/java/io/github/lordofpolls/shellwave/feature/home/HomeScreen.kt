@@ -629,6 +629,7 @@ private fun QuickConnectRow(
     modifier: Modifier = Modifier,
 ) {
     val target = parseQuickConnect(text)
+    val malformed = target == null && looksLikeAddress(text)
 
     Row(
         modifier = modifier.fillMaxWidth(),
@@ -638,6 +639,10 @@ private fun QuickConnectRow(
             value = text,
             onValueChange = onTextChange,
             placeholder = { MachineText("user@host:port") },
+            isError = malformed,
+            supportingText = if (malformed) {
+                { Text("Use user@host or user@host:port") }
+            } else null,
             singleLine = true,
             textStyle = MaterialTheme.typography.bodyLarge.copy(fontFamily = ChromeMonoFontFamily),
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),

@@ -50,6 +50,7 @@ import io.github.lordofpolls.shellwave.core.db.entities.HostEntity
 import io.github.lordofpolls.shellwave.core.net.askForLocalNetwork
 import io.github.lordofpolls.shellwave.core.util.PermissionGate
 import io.github.lordofpolls.shellwave.feature.glance.wakeHostWithToast
+import io.github.lordofpolls.shellwave.ssh.ConnectFailureInfo
 import io.github.lordofpolls.shellwave.ssh.ConnectProgressInfo
 import io.github.lordofpolls.shellwave.ssh.ConnectStep
 import io.github.lordofpolls.shellwave.ssh.FailureKind
@@ -71,6 +72,10 @@ internal class SessionRecovery(
     val onEditHost: (hostId: Long) -> Unit,
     val onReconnect: (sessionId: Long) -> Unit,
 )
+
+/** Only quick connect opens a session with no host id, and it only signs in with a typed password. */
+internal fun offersPasswordReentry(sessionHostId: Long?, failure: ConnectFailureInfo?): Boolean =
+    sessionHostId == null && failure?.kind == FailureKind.AUTH && failure.hostId == null
 
 @Composable
 private fun rememberElapsedRealtime(): Long {
@@ -214,7 +219,9 @@ private fun FailedPanel(summary: SessionSummary, recovery: SessionRecovery, onRe
             textAlign = TextAlign.Center,
         )
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(onClick = onRetry) { Text("Retry") }
+            Button(onClick = onRetry) {
+                Text(if (offersPasswordReentry(summary.hostId, failure)) "Enter password" else "Retry")
+            }
             when {
                 // The SDK check only repeats what localNetworkBlocked implies, for lint.
                 failure?.localNetworkBlocked == true && Build.VERSION.SDK_INT >= Build.VERSION_CODES.CINNAMON_BUN ->

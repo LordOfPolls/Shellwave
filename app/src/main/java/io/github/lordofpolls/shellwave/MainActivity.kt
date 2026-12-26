@@ -130,6 +130,7 @@ import io.github.lordofpolls.shellwave.feature.session.SessionLoggingController
 import io.github.lordofpolls.shellwave.feature.session.SessionLoggingEffects
 import io.github.lordofpolls.shellwave.feature.session.SessionsListScreen
 import io.github.lordofpolls.shellwave.feature.session.SessionsScreen
+import io.github.lordofpolls.shellwave.feature.session.offersPasswordReentry
 import io.github.lordofpolls.shellwave.feature.session.SftpBrowserScreen
 import io.github.lordofpolls.shellwave.feature.session.cdCommand
 import io.github.lordofpolls.shellwave.feature.settings.ConfigExporter
@@ -462,6 +463,10 @@ class MainActivity : FragmentActivity() {
                 var prefillTemplateName by rememberSaveable { mutableStateOf<String?>(null) }
                 var historyScriptId by rememberSaveable { mutableStateOf(-1L) }
                 var pendingQuickConnect by remember { mutableStateOf<QuickConnectTarget?>(null) }
+                var passwordRetrySessionId by remember { mutableStateOf<Long?>(null) }
+                // The "Save host and password" choice per quick connect session, for a retry to start from.
+                var savingSessionIds by rememberSaveable { mutableStateOf(emptySet<Long>()) }
+                var hostPrefill by rememberSaveable { mutableStateOf<QuickConnectTarget?>(null) }
                 var showSupportPrompt by remember { mutableStateOf(false) }
                 // Plain `remember`: a question that outlived the process that asked it would be
                 // answered blind.
@@ -622,6 +627,10 @@ class MainActivity : FragmentActivity() {
                 fun reconnectSession(id: Long) {
                     val summary = sessionManager.summaries.value.firstOrNull { it.id == id } ?: return
                     val hostId = summary.hostId
+                    if (summary.status == SessionStatus.FAILED && offersPasswordReentry(hostId, summary.failure)) {
+                        passwordRetrySessionId = id
+                        return
+                    }
                     if (hostId == null || (summary.status != SessionStatus.FAILED && summary.status != SessionStatus.DISCONNECTED)) {
                         sessionManager.reconnectNow(id)
                         return
@@ -776,6 +785,11 @@ class MainActivity : FragmentActivity() {
                 LaunchedEffect(colorScheme, exactSchemeColours) {
                     sessionManager.applyDefaultColorScheme(colorScheme ?: DEFAULT_COLOR_SCHEME)
                 }
+                fun recordSaveChoice(sessionId: Long, target: QuickConnectTarget, password: String, save: Boolean) {
+                    savingSessionIds = if (save) savingSessionIds + sessionId else savingSessionIds - sessionId
+                    if (save) pendingCredentialSave = PendingCredentialSave(sessionId, target, password)
+                }
+
                 // The other half of the opt-in save: wait for the session the user ticked the box for to
                 // settle, and write the host and credential only if it reached CONNECTED.
                 //
@@ -836,6 +850,7 @@ class MainActivity : FragmentActivity() {
                                 createdAt = System.currentTimeMillis(),
                             ),
                         )
+                        savingSessionIds -= saveRequest.sessionId
                     }
                     pendingCredentialSave = null
                 }
@@ -899,7 +914,7 @@ class MainActivity : FragmentActivity() {
                         summaries.any { it.status == SessionStatus.CONNECTED } &&
                         hostKeyPrompts.isEmpty() && signInPrompts.isEmpty() && !showSupportPrompt &&
                         shortcutHost == null && pendingSavedHostOffer == null && pendingQuickConnect == null &&
-                        pendingAgentConsent == null && scriptRunController.pending == null &&
+                        passwordRetrySessionId == null && pendingAgentConsent == null && scriptRunController.pending == null &&
                         scriptRunController.pendingHostChoice == null && scriptRunController.error == null &&
                         scriptRunController.captureUiState == null
                 LaunchedEffect(askForNotifications) {
@@ -1009,6 +1024,7 @@ class MainActivity : FragmentActivity() {
                                             onResumeSaved = { host -> resumeSaved(host) },
                                             viewedSessionIds = viewedSessionIds,
                                             onAddHost = {
+                                                hostPrefill = null
                                                 editingHostId = -1L
                                                 push("addEdit")
                                             },
@@ -1080,6 +1096,7 @@ class MainActivity : FragmentActivity() {
                                             sessionManager = sessionManager,
                                             onDone = { popBack() },
                                             modifier = Modifier.weight(1f),
+                                            prefill = hostPrefill.takeIf { current.hostId == null },
                                         )
                                     }
 
@@ -1494,16 +1511,39 @@ class MainActivity : FragmentActivity() {
                                     // Recorded here, acted on by the LaunchedEffect below once the
                                     // session is actually CONNECTED. Saving on the tap would
                                     // happily persist a typo.
-                                    if (save) pendingCredentialSave =
-                                        PendingCredentialSave(sessionId, target, password)
+                                    recordSaveChoice(sessionId, target, password, save)
                                     // Quick connect goes through sessionManager directly, having a
                                     // password to hand off, so it needs its own copy of
                                     // openSession's landing behaviour.
                                     targetSessionId = sessionId
                                     openTerminal()
                                 },
+                                onUseKey = {
+                                    pendingQuickConnect = null
+                                    hostPrefill = target
+                                    editingHostId = -1L
+                                    push("addEdit")
+                                },
                             )
                         }
+
+                        // Gone with its tab, or once that is no longer failed.
+                        passwordRetrySessionId
+                            ?.takeIf { id -> summaries.any { it.id == id && it.status == SessionStatus.FAILED } }
+                            ?.let { id -> sessionManager.specOf(id)?.let { id to it } }
+                            ?.let { (id, spec) ->
+                                val target = QuickConnectTarget(spec.username, spec.hostname, spec.port)
+                                QuickConnectPasswordDialog(
+                                    target = target,
+                                    initialSave = id in savingSessionIds,
+                                    onCancel = { passwordRetrySessionId = null },
+                                    onConnect = { password, save ->
+                                        passwordRetrySessionId = null
+                                        val retry = spec.copy(authMethod = AuthMethod.Password(password))
+                                        if (sessionManager.reconnectNow(id, retry)) recordSaveChoice(id, target, password, save)
+                                    },
+                                )
+                            }
                     }
                 }
 

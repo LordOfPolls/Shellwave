@@ -356,15 +356,15 @@ constructor(
      * connection on the next line could race the old listeners' `ServerSocket.close()` and fail with an
      * intermittent "Port already in use" on a reconnect that otherwise worked.
      */
-    internal fun reconnectNow(id: Long, freshSpec: ConnectionSpec? = null, agentKeys: List<AgentKey> = emptyList()) {
-        val entry = entries[id] ?: return
+    internal fun reconnectNow(id: Long, freshSpec: ConnectionSpec? = null, agentKeys: List<AgentKey> = emptyList()): Boolean {
+        val entry = entries[id] ?: return false
         // The backoff loop owns the attempt while RECONNECTING; cancelling it could kill one already
         // past its wait, so cut the wait short instead.
         if (entry.status == SessionStatus.RECONNECTING) {
             entry.retryNow.trySend(Unit)
-            return
+            return false
         }
-        if (!claimAttempt(entry, SessionStatus.DISCONNECTED, SessionStatus.FAILED)) return
+        if (!claimAttempt(entry, SessionStatus.DISCONNECTED, SessionStatus.FAILED)) return false
         if (freshSpec != null) {
             // A different destination never had this tab's consent, so a failed first connect there
             // drops the keys the way any first connect does.
@@ -377,7 +377,12 @@ constructor(
         entry.backoffJob?.cancel()
         entry.connection.stopAllForwards() // release bound ports before disconnect()'s async teardown gets to it - see this method's doc
         freshConnection(entry)
+        // Published before returning: a caller waiting for this attempt to settle must not read the old FAILED.
+        entry.attemptStartedAt = SystemClock.elapsedRealtime()
+        synchronized(entry) { entry.progress = null }
+        publish()
         managerScope.launch { attemptConnect(entry) }
+        return true
     }
 
     internal fun specOf(id: Long): ConnectionSpec? = entries[id]?.spec

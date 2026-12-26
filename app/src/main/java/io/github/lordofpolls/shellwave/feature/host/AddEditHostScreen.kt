@@ -42,6 +42,7 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.autofill.ContentType
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
@@ -73,6 +74,7 @@ import io.github.lordofpolls.shellwave.core.db.entities.TerminalProfileEntity
 import io.github.lordofpolls.shellwave.core.net.parseMacAddress
 import io.github.lordofpolls.shellwave.core.db.entities.credentialLabel
 import io.github.lordofpolls.shellwave.core.db.entities.isSshKey
+import io.github.lordofpolls.shellwave.feature.home.QuickConnectTarget
 import io.github.lordofpolls.shellwave.feature.keys.keyDescription
 import io.github.lordofpolls.shellwave.feature.keys.rememberHardwareLevels
 import io.github.lordofpolls.shellwave.ssh.HardwareKeyLevel
@@ -142,6 +144,9 @@ private enum class OverrideEditor(val title: String) {
  * forever - the form opens blank. That shipped twice. Every `existing`-derived value below is keyed
  * on `existing?.id` and declared in this composable's own scope, not inside a section's lambda,
  * whose content leaves composition when collapsed.
+ *
+ * [prefill] seeds a new host from quick connect. It must be null when editing, since [existing] being
+ * null can't tell the two apart.
  */
 @Composable
 fun AddEditHostScreen(
@@ -159,6 +164,7 @@ fun AddEditHostScreen(
     sessionManager: SessionManager,
     onDone: () -> Unit,
     modifier: Modifier = Modifier,
+    prefill: QuickConnectTarget? = null,
 ) {
     val activity = LocalActivity.current as FragmentActivity
     val scope = rememberCoroutineScope()
@@ -168,9 +174,9 @@ fun AddEditHostScreen(
     // One safe call, not one per field: each repeat multiplies the compiler's data-flow work here.
     val formKey = existing?.id
     var label by rememberFormState(formKey) { existing?.label.orEmpty() }
-    var hostname by rememberFormState(formKey) { existing?.hostname.orEmpty() }
-    var port by rememberFormState(formKey) { (existing?.port ?: 22).toString() }
-    var username by rememberFormState(formKey) { existing?.username.orEmpty() }
+    var hostname by rememberFormState(formKey) { existing?.hostname ?: prefill?.host.orEmpty() }
+    var port by rememberFormState(formKey) { (existing?.port ?: prefill?.port ?: 22).toString() }
+    var username by rememberFormState(formKey) { existing?.username ?: prefill?.username.orEmpty() }
     var requireBiometric by rememberFormState(formKey) { false }
     var resilientSession by rememberFormState(formKey) { existing?.resilientSession ?: false }
     var macAddress by rememberFormState(formKey) { existing?.macAddress.orEmpty() }
@@ -431,6 +437,15 @@ fun AddEditHostScreen(
                 (it.type == CredentialType.HARDWARE_KEY.name && it.keystoreAlias != null)
     }
 
+    // Seeds the auth choice once the keys are read. originalAuthKind doubles as the done flag and
+    // keeps the seeded choice from counting as an unsaved change.
+    LaunchedEffect(storedKeysOrNull != null) {
+        if (prefill == null || originalAuthKind != null || storedKeysOrNull == null) return@LaunchedEffect
+        val kind = if (loginKeys.isEmpty()) AuthKind.IMPORT_KEY else AuthKind.STORED_KEY
+        authKind = kind
+        originalAuthKind = kind
+    }
+
     @Composable
     fun CertificateControls(publicKeyLine: String?) {
         Row(
@@ -471,8 +486,21 @@ fun AddEditHostScreen(
         }
     }
 
+    fun addressFields() = AddressFields(hostname, port, username).split()
+
+    fun splitPastedAddress() {
+        val split = addressFields()
+        hostname = split.hostname
+        port = split.port
+        username = split.username
+    }
+
+    // Judged as Save will read it: tapping Save doesn't take focus off the hostname field.
     fun canSave(): Boolean =
-        hostname.isNotBlank() && username.isNotBlank() && parsePortOrNull(port) != null &&
+        addressFields().let {
+            it.hostname.isNotBlank() && !isUnreadableAddress(it.hostname) && it.username.isNotBlank() &&
+                    parsePortOrNull(it.port) != null
+        } &&
                 (keepExistingCredential ||
                         when (authKind) {
                             AuthKind.PASSWORD -> password.isNotEmpty()
@@ -486,6 +514,7 @@ fun AddEditHostScreen(
 
     fun save() {
         if (saving) return
+        splitPastedAddress()
         val portInt = parsePortOrNull(port) ?: return
         if (macAddress.isNotBlank() && parseMacAddress(macAddress) == null) {
             error = "\"$macAddress\" is not a MAC address - six hex pairs, like 3c:22:fb:01:02:03"
@@ -558,7 +587,7 @@ fun AddEditHostScreen(
                         label = label.ifBlank { null },
                         hostname = hostname.trim(),
                         port = portInt,
-                        username = username,
+                        username = username.trim(),
                         credentialId = credentialId,
                         resilientSession = resilientSession,
                         keyBarLayoutId = keyBarLayoutId,
@@ -668,7 +697,7 @@ fun AddEditHostScreen(
     }
 
     fun hasUnsavedChanges(): Boolean =
-        existing.formFields() != HostFormFields(
+        existing.formFields(prefill) != HostFormFields(
             label = label,
             hostname = hostname,
             port = port,
@@ -747,17 +776,28 @@ fun AddEditHostScreen(
                     )
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    val unreadable = isUnreadableAddress(hostname)
+                    var hostnameFocused by remember { mutableStateOf(false) }
                     OutlinedTextField(
                         value = hostname,
                         onValueChange = { hostname = it },
                         label = { Text("Hostname") },
+                        isError = unreadable,
+                        supportingText = if (unreadable) {
+                            { Text("Use a hostname or IP address") }
+                        } else null,
                         keyboardOptions =
                             KeyboardOptions(
                                 keyboardType = KeyboardType.Uri,
                                 autoCorrectEnabled = false,
                             ),
                         singleLine = true,
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier
+                            .weight(1f)
+                            .onFocusChanged {
+                                if (hostnameFocused && !it.isFocused) splitPastedAddress()
+                                hostnameFocused = it.isFocused
+                            }
                     )
                     OutlinedTextField(
                         value = port,
@@ -1173,11 +1213,12 @@ fun AddEditHostScreen(
                             onClick = {
                                 detectingMac = true
                                 error = null
+                                splitPastedAddress()
                                 val target =
                                     existing.copy(
                                         hostname = hostname.trim().ifBlank { existing.hostname },
                                         port = parsePortOrNull(port) ?: existing.port,
-                                        username = username.ifBlank { existing.username },
+                                        username = username.trim().ifBlank { existing.username },
                                         allowLegacyAlgorithms = allowLegacyAlgorithms,
                                     )
                                 scope.launch {
@@ -1254,11 +1295,11 @@ private data class HostFormFields(
     val proxyJumpHostId: Long?,
 )
 
-private fun HostEntity?.formFields() = HostFormFields(
+private fun HostEntity?.formFields(prefill: QuickConnectTarget?) = HostFormFields(
     label = this?.label.orEmpty(),
-    hostname = this?.hostname.orEmpty(),
-    port = (this?.port ?: 22).toString(),
-    username = this?.username.orEmpty(),
+    hostname = this?.hostname ?: prefill?.host.orEmpty(),
+    port = (this?.port ?: prefill?.port ?: 22).toString(),
+    username = this?.username ?: prefill?.username.orEmpty(),
     groupId = this?.groupId,
     color = this?.color,
     resilientSession = this?.resilientSession ?: false,

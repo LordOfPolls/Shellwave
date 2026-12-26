@@ -853,6 +853,8 @@ class SessionManagerTest {
 
         val edited = spec().copy(hostname = "edited.invalid", port = 2222)
         manager.reconnectNow(id, edited)
+        // The quick connect password save reads summaries straight after a retry.
+        assertNotEquals(SessionStatus.FAILED, summaryOf(manager, id).status)
         waitUntil(message = "timed out waiting for CONNECTED") { summaryOf(manager, id).status == SessionStatus.CONNECTED }
         assertEquals("edited.invalid:2222", connections[1].dialled)
         assertEquals("user@edited.invalid:2222", summaryOf(manager, id).label)

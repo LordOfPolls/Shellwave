@@ -1,7 +1,9 @@
 package io.github.lordofpolls.shellwave.feature.home
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
@@ -87,5 +89,67 @@ class QuickConnectTest {
     fun `a bracketed IPv6 literal can carry a port`() {
         assertEquals(QuickConnectTarget("root", "[fe80::1]", 2222), parseQuickConnect("[fe80::1]:2222"))
         assertEquals(QuickConnectTarget("root", "[fe80::1]", 22), parseQuickConnect("[fe80::1]"))
+    }
+
+    @Test
+    fun `pasted SSH commands and addresses are understood`() {
+        mapOf(
+            "ssh sam@host" to 22,
+            "ssh sam@host:2252" to 2252,
+            "ssh sam@host -p 2252" to 2252,
+            "ssh -p 2252 sam@host" to 2252,
+            "ssh -p2252 sam@host" to 2252,
+            "ssh -l sam host" to 22,
+            "ssh://sam@host:2252" to 2252,
+            "ssh://sam@host:2252/" to 2252,
+            "sam@ host" to 22,
+            "sam @host" to 22,
+            "sam @ host" to 22,
+        ).forEach { (text, port) ->
+            assertEquals(text, QuickConnectTarget("sam", "host", port), parseQuickConnect(text))
+        }
+    }
+
+    @Test
+    fun `anything more than an address is refused`() {
+        listOf(
+            "ssh -i key sam@host",
+            "ssh -J jump sam@host",
+            "ssh sam@host uptime",
+            "ssh -p sam@host",
+            "ssh sam@host -p",
+            "ssh -l",
+            "sam@host -p 2252",
+            "my host",
+            "ssh://sam:secret@host",
+            "ssh://sam@host/path",
+            "sam@host:0",
+            "sam@host:65536",
+            "sam@host:99999999999",
+            "sam@host:-1",
+            "ssh -p 70000 sam@host",
+        ).forEach { assertNull(it, parseQuickConnect(it)) }
+    }
+
+    @Test
+    fun `the last at sign splits the user from the host`() {
+        assertEquals(QuickConnectTarget("sam@corp.example", "host", 22), parseQuickConnect("sam@corp.example@host"))
+    }
+
+    @Test
+    fun `the ssh prefix matches in any case`() {
+        val expected = QuickConnectTarget("sam", "host", 22)
+        listOf("SSH://sam@host", "Ssh sam@host").forEach { assertEquals(it, expected, parseQuickConnect(it)) }
+    }
+
+    @Test
+    fun `ssh on its own is a host`() {
+        assertEquals(QuickConnectTarget("root", "ssh", 22), parseQuickConnect("ssh"))
+    }
+
+    @Test
+    fun `only an attempt at an address looks like one`() {
+        listOf("sam@", "ssh host", "ssh://host").forEach { assertTrue(it, looksLikeAddress(it)) }
+        listOf("", "ssh", "sshbox", "my server", "host:22").forEach { assertFalse(it, looksLikeAddress(it)) }
     }
 }

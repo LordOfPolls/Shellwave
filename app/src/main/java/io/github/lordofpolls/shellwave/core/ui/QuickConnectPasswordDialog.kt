@@ -6,8 +6,13 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -25,6 +30,7 @@ import androidx.compose.ui.semantics.contentType
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import io.github.lordofpolls.shellwave.feature.home.QuickConnectTarget
 import io.github.lordofpolls.shellwave.ui.design.MachineText
@@ -34,8 +40,11 @@ import io.github.lordofpolls.shellwave.ui.design.MachineText
  * auth method that suits a fast unsaved connection.
  *
  * The checkbox reads "Save host and password" because both have to happen for an unsaved target: a
- * credential belongs to a host row - and it starts off every time. One that stayed ticked would
- * turn "save this one" into "save everything I type".
+ * credential belongs to a host row - and it starts off for every new connection. One that stayed
+ * ticked would turn "save this one" into "save everything I type". [initialSave] is only for
+ * re-entering the password of the same connection.
+ *
+ * A null [onUseKey] hides "Use a key instead".
  *
  * The saving itself is the caller's, and only once the connection authenticates; saving on tap
  * would persist wrong passwords that then fail silently later. See `MainActivity`'s
@@ -51,11 +60,14 @@ fun QuickConnectPasswordDialog(
     onCancel: () -> Unit,
     onConnect: (password: String, save: Boolean) -> Unit,
     modifier: Modifier = Modifier,
+    initialSave: Boolean = false,
+    onUseKey: (() -> Unit)? = null,
 ) {
     var password by remember { mutableStateOf("") }
     // Not `rememberSaveable`, and not hoisted: this must not survive between prompts, and the
     // composable's lifetime is exactly one prompt.
-    var save by remember { mutableStateOf(false) }
+    var save by remember { mutableStateOf(initialSave) }
+    var showPassword by remember { mutableStateOf(false) }
 
     AlertDialog(
         modifier = modifier,
@@ -72,7 +84,16 @@ fun QuickConnectPasswordDialog(
                     value = password,
                     onValueChange = { password = it },
                     label = { Text("Password") },
-                    visualTransformation = PasswordVisualTransformation(),
+                    visualTransformation =
+                        if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
+                    trailingIcon = {
+                        IconButton(onClick = { showPassword = !showPassword }) {
+                            Icon(
+                                if (showPassword) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                contentDescription = if (showPassword) "Hide password" else "Show password",
+                            )
+                        }
+                    },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                     singleLine = true,
                     // Without a declared content type a password manager sees an anonymous field
@@ -109,6 +130,7 @@ fun QuickConnectPasswordDialog(
                         )
                     }
                 }
+                if (onUseKey != null) TextButton(onClick = onUseKey) { Text("Use a key instead") }
             }
         },
         confirmButton = { TextButton(onClick = { onConnect(password, save) }) { Text("Connect") } },
