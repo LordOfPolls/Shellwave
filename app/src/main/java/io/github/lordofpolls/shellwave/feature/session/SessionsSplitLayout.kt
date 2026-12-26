@@ -198,7 +198,7 @@ private fun SessionListPane(
     ) {
         summaries.forEach { summary ->
             SessionCard(
-                name = sessionDisplayName(summary.hostId, summary.label, hosts),
+                name = sessionDisplayName(summary.hostId, summary.label, hosts, summary.slot),
                 summary = summary,
                 selected = summary.id == selectedId,
                 onClick = { onSelect(summary.id) },

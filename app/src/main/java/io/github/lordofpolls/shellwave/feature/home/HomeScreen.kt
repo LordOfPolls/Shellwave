@@ -127,6 +127,10 @@ fun HomeScreen(
     reachabilityEnabled: Boolean = false,
     onQuickConnect: (QuickConnectTarget) -> Unit,
     onConnectSaved: (HostEntity) -> Unit,
+    /** The recent chips: back to the host's session if it has one, else connect. */
+    onResumeSaved: (HostEntity) -> Unit = onConnectSaved,
+    /** Session ids in the order last viewed, newest last. */
+    viewedSessionIds: List<Long> = emptyList(),
     onOpenSession: (Long) -> Unit = {},
     onOpenSessionList: () -> Unit = {},
     onAddHost: () -> Unit,
@@ -255,7 +259,7 @@ fun HomeScreen(
                         ) {
                             recents.forEach { host ->
                                 AssistChip(
-                                    onClick = { onConnectSaved(host) },
+                                    onClick = { onResumeSaved(host) },
                                     // Resolved exactly as HostCard resolves its title. A host with
                                     // no label falls back to its hostname, which is machine truth,
                                     // hence MachineText on that branch and not the labelled one.
@@ -351,7 +355,7 @@ fun HomeScreen(
                 }
                 if (group == null || searching || !group.collapsed) {
                     itemsIndexed(section.hosts, key = { _, host -> "host-${host.id}" }) { index, host ->
-                        val session = liveSessions.firstOrNull { it.hostId == host.id }
+                        val session = sessionToResume(liveSessions, host.id, viewedSessionIds)
                         val isWolTile = remember(host.id, wolTileChanges) {
                             WidgetPreferences.wolTileHostId(context) == host.id
                         }
@@ -370,6 +374,10 @@ fun HomeScreen(
                             scripts = hostScriptActions(host, scripts, onRunScript),
                             onClick = {
                                 if (session != null) onOpenSession(session.id) else onConnectSaved(host)
+                            },
+                            onNewSession = session?.let { { onConnectSaved(host) } },
+                            liveCount = liveSessions.count {
+                                it.hostId == host.id && it.status == SessionStatus.CONNECTED
                             },
                             onEdit = { onEditHost(host) },
                             onDuplicate = { onDuplicateHost(host) },
@@ -516,6 +524,14 @@ private fun GroupEditDialog(group: GroupEntity, onSave: (GroupEntity) -> Unit, o
 /** Live or transitioning - the only states a [HostCard] shows a marker for. */
 private val TRANSITIONAL_OR_LIVE =
     setOf(SessionStatus.CONNECTED, SessionStatus.CONNECTING, SessionStatus.RECONNECTING)
+
+/** The session to go back to for a host: a live one over a dead one, then the last viewed, then the newest. */
+internal fun sessionToResume(sessions: List<SessionSummary>, hostId: Long, viewedIds: List<Long>): SessionSummary? =
+    sessions.filter { it.hostId == hostId }.maxWithOrNull(
+        compareBy<SessionSummary> { it.status in TRANSITIONAL_OR_LIVE }
+            .thenBy { viewedIds.indexOf(it.id) }
+            .thenBy { it.id },
+    )
 
 /**
  * `SEND_TO_CURRENT` scripts are excluded: they type into whichever session is focused, so offering

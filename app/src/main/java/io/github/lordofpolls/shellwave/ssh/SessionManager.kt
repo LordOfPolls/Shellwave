@@ -148,7 +148,12 @@ data class SessionSummary(
      */
     val lastEmulator: TerminalEmulator? = null,
     val progress: ConnectProgressInfo? = null,
+    /** Which session to its host this is, from 1; fixed for the life of the tab. */
+    val slot: Int = 1,
 )
+
+/** The identity as alerts and accessibility labels show it, telling sessions to one host apart. */
+internal fun slotLabel(label: String, slot: Int): String = if (slot > 1) "$label ($slot)" else label
 
 /**
  * Owns every open SshConnection, so rotation, fold/unfold and backgrounding never drop one.
@@ -202,6 +207,7 @@ constructor(
 
     private class Entry(
         val id: Long,
+        val slot: Int,
         // Replaced by a manual retry of a saved host, so an edit made after the tab opened is used.
         @Volatile var spec: ConnectionSpec,
         @Volatile var label: String,
@@ -253,7 +259,9 @@ constructor(
         // by handleDisconnected(): see attemptConnect's comment on why this exists.
         val generation: AtomicLong = AtomicLong(0),
         val connectCounted: AtomicBoolean = AtomicBoolean(false),
-    )
+    ) {
+        val alertLabel: String get() = slotLabel(label, slot)
+    }
 
     /**
      * Connects immediately if any other session has already measured a terminal size.
@@ -269,16 +277,20 @@ constructor(
         // Always includes the port, non-default or otherwise: two sessions to the same host on
         // different ports are otherwise distinguishable only by status glyph, which the list pane
         // makes worse by showing several sessions side by side.
-        entries[id] = Entry(
-            id,
-            spec,
-            specLabel(spec),
-            agentKeys.toList(),
-            connection,
-            SessionStatus.CONNECTING,
-            // Before the terminal is measured nothing else stamps it, and a zero reads as device uptime.
-            attemptStartedAt = SystemClock.elapsedRealtime(),
-        )
+        // One lock for choosing and inserting, so two concurrent opens can't share a slot.
+        synchronized(publishLock) {
+            entries[id] = Entry(
+                id,
+                lowestFreeSlot(spec),
+                spec,
+                specLabel(spec),
+                agentKeys.toList(),
+                connection,
+                SessionStatus.CONNECTING,
+                // Before the terminal is measured nothing else stamps it, and a zero reads as device uptime.
+                attemptStartedAt = SystemClock.elapsedRealtime(),
+            )
+        }
         publish()
         // The entry above is visible before this starts the service, so if SessionService's
         // onCreate races ahead of openSession's caller, it still observes a non-empty list.
@@ -294,6 +306,14 @@ constructor(
         }
         SupportPreferences.recordUse(context)
         return id
+    }
+
+    private fun lowestFreeSlot(spec: ConnectionSpec): Int {
+        val label = specLabel(spec)
+        val used = entries.values
+            .filter { it.spec.hostId == spec.hostId && (spec.hostId != null || it.label == label) }
+            .mapTo(HashSet()) { it.slot }
+        return generateSequence(1) { it + 1 }.first { it !in used }
     }
 
     /** No-op after the first call for a given [id] (across recomposition, rotation, a reused cached size, ...) - see class doc. */
@@ -477,7 +497,7 @@ constructor(
         publish()
         if (entry.refusalNoticed) return
         entry.refusalNoticed = true
-        sessionAlerts.notice(id, entry.label, "The server refused agent forwarding. Connected without it.")
+        sessionAlerts.notice(id, entry.alertLabel, "The server refused agent forwarding. Connected without it.")
     }
 
     /**
@@ -564,6 +584,11 @@ constructor(
                             ))
     }
 
+    private fun runsElsewhere(entry: Entry, forwardId: Long): Boolean =
+        entries.values.any {
+            it !== entry && it.spec.hostId == entry.spec.hostId && it.tunnels[forwardId]?.state == TunnelState.RUNNING
+        }
+
     private fun handleForwardStopped(id: Long, forwardId: Long, error: String?) {
         val entry = entries[id] ?: return
         val state = if (error != null) TunnelState.FAILED else TunnelState.STOPPED
@@ -644,7 +669,7 @@ constructor(
                 knownHosts,
                 size.cols,
                 size.rows,
-                spec.resilientSession,
+                entry.slot.takeIf { spec.resilientSession },
                 cursorStyle = TerminalCursorStyle.fromStored(profile.cursorStyle)
                     .toEngineConstant(),
                 cursorBlink = profile.cursorBlink,
@@ -665,7 +690,7 @@ constructor(
                     entry.connectedAtElapsedRealtime = SystemClock.elapsedRealtime()
                     entry.lastEmulator = null
                     // No-ops unless this session was reported dropped, so a first connect stays quiet.
-                    sessionAlerts.reconnected(entry.id, entry.label)
+                    sessionAlerts.reconnected(entry.id, entry.alertLabel)
                 }
             }
             // Auto-start runs on every successful (re)connect, including a reconnect after a drop.
@@ -674,7 +699,7 @@ constructor(
             // would leak bound ports closeSession()'s disconnect() has no reason to look for.
             if (entry.generation.get() == myGeneration && spec.hostId != null) {
                 portForwardDao.getForHost(spec.hostId).filter { it.autoStart }
-                    .forEach { startForwardInternal(entry, it) }
+                    .forEach { if (!runsElsewhere(entry, it.id)) startForwardInternal(entry, it) }
             }
             // The static template above already primed a close-enough first frame; this is what
             // actually guarantees this session's own emulator ends up with its resolved scheme,
@@ -696,7 +721,7 @@ constructor(
                     val cancelled = prompts.any { (provider, _) -> keyboardInteractiveGate.userCancelled(provider) }
                     entry.noAutoRetry = cancelled || needsUserAction(e)
                     if (autoRetry && entry.noAutoRetry) {
-                        sessionAlerts.stopped(entry.id, entry.label, stopReason(e, cancelled))
+                        sessionAlerts.stopped(entry.id, entry.alertLabel, stopReason(e, cancelled))
                     }
                     // Auto-retries go straight back to RECONNECTING so the UI never shows the failure
                     // between two attempts. A failure that isn't retried is FAILED.
@@ -760,7 +785,7 @@ constructor(
             } else {
                 entry.status = SessionStatus.RECONNECTING
                 entry.error = "Connection lost - reconnecting"
-                sessionAlerts.dropped(id, entry.label)
+                sessionAlerts.dropped(id, entry.alertLabel)
             }
         }
         publish()
@@ -818,6 +843,7 @@ constructor(
                         it.nextRetryAt,
                         it.lastEmulator,
                         it.progress,
+                        it.slot,
                     )
                 }
     }

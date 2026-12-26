@@ -95,6 +95,7 @@ import io.github.lordofpolls.shellwave.feature.glance.updateDynamicShortcuts
 import io.github.lordofpolls.shellwave.feature.home.HomeScreen
 import io.github.lordofpolls.shellwave.feature.home.QuickConnectTarget
 import io.github.lordofpolls.shellwave.feature.home.savedHostsMatching
+import io.github.lordofpolls.shellwave.feature.home.sessionToResume
 import io.github.lordofpolls.shellwave.feature.host.AddEditHostScreen
 import io.github.lordofpolls.shellwave.feature.host.ImportSshConfigScreen
 import io.github.lordofpolls.shellwave.feature.host.deleteHostWithCleanup
@@ -490,6 +491,10 @@ class MainActivity : FragmentActivity() {
                 // Set when a specific session is tapped, rather than always landing on the first
                 // one.
                 var targetSessionId by rememberSaveable { mutableStateOf<Long?>(null) }
+                var viewedSessionIds by rememberSaveable { mutableStateOf(emptyList<Long>()) }
+                LaunchedEffect(targetSessionId) {
+                    targetSessionId?.let { viewedSessionIds = viewedSessionIds - it + it }
+                }
                 var browsingSessionId by rememberSaveable { mutableStateOf<Long?>(null) }
                 var editingRemotePath by rememberSaveable { mutableStateOf<String?>(null) }
                 var browsingPath by rememberSaveable { mutableStateOf(".") }
@@ -672,6 +677,20 @@ class MainActivity : FragmentActivity() {
                     }
                 }
 
+                // These used to end in a live connection and still must, so a dead session is retried.
+                fun resumeSaved(host: HostEntity) {
+                    val session = sessionToResume(sessionManager.summaries.value, host.id, viewedSessionIds)
+                    if (session == null) {
+                        connectSaved(host)
+                        return
+                    }
+                    targetSessionId = session.id
+                    openTerminal()
+                    if (session.status == SessionStatus.FAILED || session.status == SessionStatus.DISCONNECTED) {
+                        reconnectSession(session.id)
+                    }
+                }
+
                 // The destination changed since this tab was consented, so the dialog's answer is what it forwards.
                 fun reconnectWithConsent(id: Long, host: HostEntity, approvedKeys: List<CredentialEntity>) {
                     scope.launch {
@@ -848,7 +867,7 @@ class MainActivity : FragmentActivity() {
                         confirmButton = {
                             TextButton(onClick = {
                                 closeShortcutPrompt()
-                                connectSaved(host)
+                                resumeSaved(host)
                             }) { Text("Connect") }
                         },
                         dismissButton = {
@@ -945,6 +964,8 @@ class MainActivity : FragmentActivity() {
                                             },
                                             onOpenSessionList = { selectDestination(AppDestination.SESSIONS) },
                                             onConnectSaved = { host -> connectSaved(host) },
+                                            onResumeSaved = { host -> resumeSaved(host) },
+                                            viewedSessionIds = viewedSessionIds,
                                             onAddHost = {
                                                 editingHostId = -1L
                                                 push("addEdit")
@@ -1056,6 +1077,7 @@ class MainActivity : FragmentActivity() {
                                             loggingController = loggingController,
                                             hosts = hosts,
                                             onNewSession = { selectDestination(AppDestination.HOSTS) },
+                                            onNewSessionOnHost = { connectSaved(it) },
                                             onEditHost = {
                                                 editingHostId = it
                                                 push("addEdit")

@@ -76,6 +76,7 @@ import io.github.lordofpolls.shellwave.ssh.SessionManager
 import io.github.lordofpolls.shellwave.ssh.SessionStatus
 import io.github.lordofpolls.shellwave.ssh.SshConnection
 import io.github.lordofpolls.shellwave.ssh.TerminalSize
+import io.github.lordofpolls.shellwave.ssh.slotLabel
 import io.github.lordofpolls.shellwave.terminal.DEFAULT_KEY_BAR_KEYS
 import io.github.lordofpolls.shellwave.terminal.DEFAULT_TERMINAL_PROFILE
 import io.github.lordofpolls.shellwave.terminal.FONT_SIZE_SP_RANGE
@@ -140,6 +141,7 @@ internal fun SessionsScreen(
     // still renders, falling back to the host portion of its own identity string.
     hosts: List<HostEntity> = emptyList(),
     onNewSession: () -> Unit,
+    onNewSessionOnHost: (HostEntity) -> Unit = {},
     onEditHost: (hostId: Long) -> Unit = {},
     onReconnect: (sessionId: Long) -> Unit = sessionManager::reconnectNow,
     initialSessionId: Long? = null,
@@ -241,12 +243,13 @@ internal fun SessionsScreen(
         // The rail is the terminal's whole top strip. Three rows died here - a status header
         // restating the rail's own status word, a permanent bell toggle, and always-visible
         // Download/Upload links. One MoreVert replaced them.
+        val currentHost = current?.hostId?.let { id -> hosts.firstOrNull { it.id == id } }
         SessionChipRail(
             sessions =
                 summaries.map { summary ->
                     SessionChipModel(
                         id = summary.id,
-                        name = sessionDisplayName(summary.hostId, summary.label, hosts),
+                        name = sessionDisplayName(summary.hostId, summary.label, hosts, summary.slot),
                         status = summary.status,
                         agentForwarding = summary.agentForwarding,
                     )
@@ -255,6 +258,8 @@ internal fun SessionsScreen(
             onSelect = ::selectSession,
             onClose = sessionManager::closeSession,
             onNewSession = onNewSession,
+            currentHostName = currentHost?.let { it.label ?: it.hostname },
+            onNewSessionOnCurrentHost = { currentHost?.let(onNewSessionOnHost) },
             overflow = {
                 // Close is the exception: closing a session that never connected is exactly
                 // what a user needs when one is stuck.
@@ -815,7 +820,7 @@ internal fun SessionTabBody(
                 if (!connected && retainedScreenText.isNotEmpty()) Box(
                     Modifier
                         .matchParentSize()
-                        .semantics { contentDescription = "Terminal, ${summary.label}\n$retainedScreenText" }
+                        .semantics { contentDescription = "Terminal, ${slotLabel(summary.label, summary.slot)}\n$retainedScreenText" }
                 )
                 // Not composed before there is a shell: a focused field is what opens the IME.
                 if (connected) TerminalInputCapture(
@@ -832,7 +837,7 @@ internal fun SessionTabBody(
                     // See TerminalInputCapture for why the field carries this instead of the canvas.
                     // Named per session with the label the chip rail shows, so announcement and screen
                     // agree.
-                    accessibilityLabel = "Terminal, ${summary.label}",
+                    accessibilityLabel = "Terminal, ${slotLabel(summary.label, summary.slot)}",
                     screenText = screenText,
                     modifier = Modifier.matchParentSize(),
                 )
@@ -868,7 +873,7 @@ internal fun SessionTabBody(
             if (!hasOutput && (summary.status == SessionStatus.CONNECTING || summary.status == SessionStatus.FAILED)) {
                 SessionStatusPanel(
                     summary = summary,
-                    name = sessionDisplayName(summary.hostId, summary.label, recovery.hosts),
+                    name = sessionDisplayName(summary.hostId, summary.label, recovery.hosts, summary.slot),
                     recovery = recovery,
                     onRetry = { recovery.onReconnect(sessionId) },
                     onCancel = { sessionManager.closeSession(sessionId) },

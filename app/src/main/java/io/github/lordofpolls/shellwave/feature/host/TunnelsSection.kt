@@ -32,6 +32,7 @@ import io.github.lordofpolls.shellwave.core.db.entities.PortForwardEntity
 import io.github.lordofpolls.shellwave.core.db.entities.PortForwardType
 import io.github.lordofpolls.shellwave.ssh.SessionManager
 import io.github.lordofpolls.shellwave.ssh.SessionStatus
+import io.github.lordofpolls.shellwave.ssh.SessionSummary
 import io.github.lordofpolls.shellwave.ssh.TunnelState
 import io.github.lordofpolls.shellwave.ssh.TunnelStatus
 import io.github.lordofpolls.shellwave.ui.design.MachineText
@@ -46,7 +47,7 @@ import kotlinx.coroutines.launch
  * would be more machinery than a handful of fields needs.
  *
  * Manual start/stop only works against an already-[SessionStatus.CONNECTED] session for this host
- * (the first one found, if more than one happens to be open): a forward is session-scoped state
+ * (see [forwardControl] for which one, when several are open): a forward is session-scoped state
  * (see SessionManager's class doc), so with no connected session there is nothing to attach to yet;
  * auto-start (also [SessionManager]) covers "comes up by itself on connect" for forwards with
  * [PortForwardEntity.autoStart] set, independent of whether this screen is even open.
@@ -60,8 +61,8 @@ fun TunnelsSection(
 ) {
     val forwards by portForwardDao.observeForHost(host.id).collectAsState(initial = emptyList())
     val summaries by sessionManager.summaries.collectAsState()
-    val activeSession =
-        summaries.firstOrNull { it.hostId == host.id && it.status == SessionStatus.CONNECTED }
+    val connected = summaries.filter { it.hostId == host.id && it.status == SessionStatus.CONNECTED }
+    val activeSession = connected.firstOrNull()
     val scope = rememberCoroutineScope()
 
     // null = no editor open; 0L = a not-yet-inserted draft; otherwise the id of the row being
@@ -86,22 +87,24 @@ fun TunnelsSection(
 
     Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(
-            if (activeSession == null) {
-                "Connect to start/stop forwards live - \"auto-start\" forwards come up on every connect."
-            } else {
-                "Saved forwards for this host."
+            when {
+                activeSession == null ->
+                    "Connect to start/stop forwards live - \"auto-start\" forwards come up on every connect."
+
+                connected.size > 1 -> "Each forward runs in one session, and stops when that session closes."
+                else -> "Saved forwards for this host."
             },
             style = MaterialTheme.typography.bodySmall,
         )
 
         forwards.forEach { forward ->
-            val status = activeSession?.tunnels?.firstOrNull { it.forwardId == forward.id }
+            val (status, runningIn) = forwardControl(forward.id, connected)
             TunnelRow(
                 forward = forward,
                 statusText = status.describe(activeSession != null),
                 isError = status?.state == TunnelState.FAILED,
                 canControl = activeSession != null,
-                isRunning = status?.state == TunnelState.RUNNING,
+                isRunning = runningIn != null,
                 onStart = {
                     scope.launch {
                         activeSession?.let {
@@ -114,12 +117,7 @@ fun TunnelsSection(
                 },
                 onStop = {
                     scope.launch {
-                        activeSession?.let {
-                            sessionManager.stopForward(
-                                it.id,
-                                forward.id
-                            )
-                        }
+                        runningIn?.let { sessionManager.stopForward(it, forward.id) }
                     }
                 },
                 onEdit = { editingId = if (editingId == forward.id) null else forward.id },
@@ -151,6 +149,18 @@ fun TunnelsSection(
             )
         }
     }
+}
+
+/** [runningIn] is the id of the session with the forward up, or null when none has. */
+internal data class ForwardControl(val status: TunnelStatus?, val runningIn: Long?)
+
+/** The running session's status wins, so another one's failure to bind the same port can't hide it. */
+internal fun forwardControl(forwardId: Long, connected: List<SessionSummary>): ForwardControl {
+    val statuses = connected.mapNotNull { session ->
+        session.tunnels.firstOrNull { it.forwardId == forwardId }?.let { session.id to it }
+    }
+    val owner = statuses.firstOrNull { it.second.state == TunnelState.RUNNING }
+    return ForwardControl((owner ?: statuses.firstOrNull())?.second, owner?.first)
 }
 
 private fun TunnelStatus?.describe(sessionConnected: Boolean): String {

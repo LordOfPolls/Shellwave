@@ -4,17 +4,25 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
@@ -38,7 +46,7 @@ data class SessionChipModel(
 
 /**
  * The terminal's top strip: tap switches session, long-press closes, a trailing `+` opens Hosts as
- * a picker, and [overflow] stays pinned at the right edge. It is the terminal's only session
+ * a picker (or, with a [currentHostName], a menu offering another session there first), and [overflow] stays pinned at the right edge. It is the terminal's only session
  * indicator; it once shared the screen with a status header, so a connecting session said
  * "CONNECTING" twice.
  *
@@ -60,6 +68,8 @@ fun SessionChipRail(
     onClose: (Long) -> Unit,
     onNewSession: () -> Unit,
     modifier: Modifier = Modifier,
+    currentHostName: String? = null,
+    onNewSessionOnCurrentHost: () -> Unit = {},
     overflow: @Composable () -> Unit = {},
 ) {
     Row(
@@ -86,7 +96,22 @@ fun SessionChipRail(
                     onClose = { onClose(session.id) },
                 )
             }
-            NewSessionChip(onClick = onNewSession)
+            var menuExpanded by remember { mutableStateOf(false) }
+            Box {
+                NewSessionChip(
+                    onClick = { if (currentHostName == null) onNewSession() else menuExpanded = true },
+                )
+                DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
+                    DropdownMenuItem(
+                        text = { Text("New session on $currentHostName") },
+                        onClick = { menuExpanded = false; onNewSessionOnCurrentHost() },
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Another host…") },
+                        onClick = { menuExpanded = false; onNewSession() },
+                    )
+                }
+            }
         }
         overflow()
     }

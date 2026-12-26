@@ -75,12 +75,15 @@ private const val BELL_VIBRATION_MS = 150L
  * connection. `exec` replaces the login shell instead of leaving it as a parent, so exiting tmux
  * does not strand an orphan behind it.
  *
- * The session name is fixed, not per-host, so it is one well-known name the user can attach to by
- * hand from any other terminal.
+ * The session name is not per-host, so it is a well-known one the user can attach to by hand from any
+ * other terminal: `shellwave` for a host's first session, `shellwave-N` for its [slot] N above that,
+ * so concurrent sessions don't mirror each other.
  */
-internal const val RESILIENT_SESSION_BOOTSTRAP =
-    "command -v tmux >/dev/null 2>&1 && exec tmux new -A -s shellwave || " +
+internal fun resilientSessionBootstrap(slot: Int): String {
+    val name = if (slot > 1) "shellwave-$slot" else "shellwave"
+    return "command -v tmux >/dev/null 2>&1 && exec tmux new -A -s $name || " +
             "echo '[shellwave] tmux not found on this host - staying in a plain shell.'"
+}
 
 /**
  * One SSH connection driving one [TerminalEmulator]. Owns the sshj session and shell plus the
@@ -275,7 +278,7 @@ open class SshConnection(
      * clamps it to `[100, 50000]` and reads `null` as 2000, so an invalid value has to be caught in the
      * settings UI to be caught visibly at all.
      *
-     * A resilient session gets [RESILIENT_SESSION_BOOTSTRAP] written to the shell's stdin rather than
+     * A resilient session ([resilientSlot] non-null) gets [resilientSessionBootstrap] written to the shell's stdin rather than
      * run as a different exec target, which keeps [shell] a Session.Shell with `changeWindowDimensions`
      * - [Session.Command] has no such method. It also puts the line in the scrollback as though typed,
      * so the fallback to a plain shell is visible.
@@ -294,7 +297,7 @@ open class SshConnection(
         hostKeyVerifier: HostKeyVerifier,
         cols: Int,
         rows: Int,
-        resilientSession: Boolean = false,
+        resilientSlot: Int? = null,
         cursorStyle: Int? = null,
         cursorBlink: Boolean = false,
         transcriptRows: Int? = null,
@@ -357,8 +360,8 @@ open class SshConnection(
                     emulator.append(banner, banner.size)
                 }
 
-                if (resilientSession) {
-                    val bootstrap = (RESILIENT_SESSION_BOOTSTRAP + "\n").toByteArray(Charsets.UTF_8)
+                if (resilientSlot != null) {
+                    val bootstrap = (resilientSessionBootstrap(resilientSlot) + "\n").toByteArray(Charsets.UTF_8)
                     newShell.outputStream.write(bootstrap)
                     newShell.outputStream.flush()
                 }
@@ -650,7 +653,7 @@ open class SshConnection(
      * [scope] instead of a leaked raw `Thread`. [onForwardStopped] fires when that loop ends, whether
      * from a deliberate [stopForward] or a genuine `IOException`.
      */
-    suspend fun startLocalForward(
+    open suspend fun startLocalForward(
         forwardId: Long,
         bindAddress: String,
         bindPort: Int,

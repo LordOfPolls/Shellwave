@@ -15,6 +15,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.outlined.Login
+import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.ArrowDownward
 import androidx.compose.material.icons.outlined.ArrowUpward
 import androidx.compose.material.icons.outlined.Check
@@ -43,6 +44,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.lordofpolls.shellwave.core.net.Reachability
@@ -91,6 +94,10 @@ fun HostCard(
     onMoveDown: (() -> Unit)? = null,
     /** Empty hides "Move to group". */
     moveTargets: List<HostMoveTarget> = emptyList(),
+    /** Non-null while the host has a session, whatever its status. */
+    onNewSession: (() -> Unit)? = null,
+    /** The host's CONNECTED sessions; shown only above one. */
+    liveCount: Int = 0,
     modifier: Modifier = Modifier,
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
@@ -107,7 +114,7 @@ fun HostCard(
                         menuPage = HostMenuPage.MAIN
                         menuExpanded = true
                     },
-                    onClickLabel = "Connect",
+                    onClickLabel = if (onNewSession != null) "Open session" else "Connect",
                     onLongClickLabel = "Host options",
                 ),
     ) {
@@ -145,6 +152,13 @@ fun HostCard(
                     // believe.
                     if (liveStatus != null) {
                         StatusMarker(liveStatus)
+                        if (liveStatus == SessionStatus.CONNECTED && liveCount > 1) {
+                            MachineText(
+                                "×$liveCount",
+                                style = MaterialTheme.typography.labelSmall,
+                                modifier = Modifier.clearAndSetSemantics { contentDescription = "$liveCount sessions" },
+                            )
+                        }
                     } else if (reachability != null) {
                         ReachabilityMarker(reachability)
                     }
@@ -177,6 +191,7 @@ fun HostCard(
                     onDismiss = { menuExpanded = false },
                     onPage = { menuPage = it },
                     onConnect = { menuExpanded = false; onClick() },
+                    onNewSession = onNewSession?.let { open -> { menuExpanded = false; open() } },
                     onEdit = { menuExpanded = false; onEdit() },
                     onDuplicate = { menuExpanded = false; onDuplicate() },
                     onWake = onWake?.let { wake -> { menuExpanded = false; wake() } },
@@ -203,6 +218,7 @@ private fun HostMenu(
     onDismiss: () -> Unit,
     onPage: (HostMenuPage) -> Unit,
     onConnect: () -> Unit,
+    onNewSession: (() -> Unit)?,
     onEdit: () -> Unit,
     onDuplicate: () -> Unit,
     onWake: (() -> Unit)?,
@@ -254,7 +270,7 @@ private fun HostMenu(
             }
         } else {
             DropdownMenuItem(
-                text = { Text("Connect") },
+                text = { Text(if (onNewSession != null) "Open session" else "Connect") },
                 leadingIcon = {
                     Icon(
                         Icons.AutoMirrored.Outlined.Login,
@@ -263,6 +279,13 @@ private fun HostMenu(
                 },
                 onClick = onConnect,
             )
+            if (onNewSession != null) {
+                DropdownMenuItem(
+                    text = { Text("New session") },
+                    leadingIcon = { Icon(Icons.Outlined.Add, contentDescription = null) },
+                    onClick = onNewSession,
+                )
+            }
             DropdownMenuItem(
                 text = { Text("Edit") },
                 leadingIcon = { Icon(Icons.Outlined.Edit, contentDescription = null) },

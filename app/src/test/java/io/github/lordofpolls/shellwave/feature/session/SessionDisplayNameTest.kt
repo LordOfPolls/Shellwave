@@ -52,4 +52,10 @@ class SessionDisplayNameTest {
     fun `an identity not in user-at-host form degrades to itself`() {
         assertEquals("weird-label", sessionDisplayName(null, "weird-label", emptyList()))
     }
+
+    @Test
+    fun `later sessions are numbered`() {
+        assertEquals("example.com", sessionDisplayName(null, "root@example.com:22", emptyList(), slot = 1))
+        assertEquals("example.com 2", sessionDisplayName(null, "root@example.com:22", emptyList(), slot = 2))
+    }
 }

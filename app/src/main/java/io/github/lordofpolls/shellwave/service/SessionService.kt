@@ -16,6 +16,7 @@ import io.github.lordofpolls.shellwave.R
 import io.github.lordofpolls.shellwave.ssh.SessionManager
 import io.github.lordofpolls.shellwave.ssh.SessionStatus
 import io.github.lordofpolls.shellwave.ssh.SessionSummary
+import io.github.lordofpolls.shellwave.ssh.slotLabel
 import io.github.lordofpolls.shellwave.ssh.TunnelState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -139,7 +140,7 @@ class SessionService : Service() {
 }
 
 private fun List<SessionSummary>.toNotificationSessions() =
-    map { NotificationSession(it.label, it.status, it.tunnels.count { t -> t.state == TunnelState.RUNNING }) }
+    map { NotificationSession(slotLabel(it.label, it.slot), it.status, it.tunnels.count { t -> t.state == TunnelState.RUNNING }) }
 
 internal data class NotificationSession(
     val label: String,

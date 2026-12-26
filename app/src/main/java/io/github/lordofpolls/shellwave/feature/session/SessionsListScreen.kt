@@ -71,7 +71,7 @@ fun SessionsListScreen(
             ) {
                 items(summaries, key = { it.id }) { summary ->
                     SessionCard(
-                        name = sessionDisplayName(summary.hostId, summary.label, hosts),
+                        name = sessionDisplayName(summary.hostId, summary.label, hosts, summary.slot),
                         summary = summary,
                         // Selection is a wide-window concept; the overview has no such property.
                         selected = null,
@@ -93,8 +93,12 @@ fun SessionsListScreen(
  * Takes [hostId]/[identity] and not a [SessionSummary], which owns a live connection, so this stays
  * JVM-testable.
  */
-fun sessionDisplayName(hostId: Long?, identity: String, hosts: List<HostEntity>): String {
+fun sessionDisplayName(hostId: Long?, identity: String, hosts: List<HostEntity>, slot: Int = 1): String {
     val host = hostId?.let { id -> hosts.firstOrNull { it.id == id } }
-    if (host != null) return host.label ?: host.hostname
-    return identity.substringAfter('@').substringBeforeLast(':').ifEmpty { identity }
+    val name = if (host != null) {
+        host.label ?: host.hostname
+    } else {
+        identity.substringAfter('@').substringBeforeLast(':').ifEmpty { identity }
+    }
+    return if (slot > 1) "$name $slot" else name
 }

@@ -161,9 +161,10 @@ private class FakeColorSchemeDao : ColorSchemeDao {
 
 private class FakePortForwardDao : PortForwardDao {
     val hostQueries = AtomicInteger(0)
+    var forwards = emptyList<PortForwardEntity>()
     override suspend fun getForHost(hostId: Long): List<PortForwardEntity> {
         hostQueries.incrementAndGet()
-        return emptyList()
+        return forwards
     }
     override fun observeForHost(hostId: Long): Flow<List<PortForwardEntity>> = TODO("not used")
     override suspend fun insert(forward: PortForwardEntity): Long = TODO("not used")
@@ -210,6 +211,22 @@ private class FakeSshConnection(
     var allowLegacySeen: Boolean? = null
 
     @Volatile
+    var resilientSlotSeen: Int? = null
+
+    val forwardsStarted = CopyOnWriteArrayList<Long>()
+
+    override suspend fun startLocalForward(
+        forwardId: Long,
+        bindAddress: String,
+        bindPort: Int,
+        targetHost: String,
+        targetPort: Int,
+    ): Result<Unit> {
+        forwardsStarted += forwardId
+        return Result.success(Unit)
+    }
+
+    @Volatile
     var hopsSeen: List<ProxyHop> = emptyList()
 
     @Volatile
@@ -227,7 +244,7 @@ private class FakeSshConnection(
         hostKeyVerifier: HostKeyVerifier,
         cols: Int,
         rows: Int,
-        resilientSession: Boolean,
+        resilientSlot: Int?,
         cursorStyle: Int?,
         cursorBlink: Boolean,
         transcriptRows: Int?,
@@ -237,6 +254,7 @@ private class FakeSshConnection(
         onProgress: (Int, ConnectStep) -> Unit,
     ) {
         progressSink = onProgress
+        resilientSlotSeen = resilientSlot
         agentKeysSeen = agentKeys
         allowLegacySeen = allowLegacyAlgorithms
         hopsSeen = hops
@@ -1374,6 +1392,102 @@ class SessionManagerTest {
             "expected the second backoff gap (${secondGapMs}ms) to be roughly double the first (${firstGapMs}ms)",
             secondGapMs >= firstGapMs * 1.5,
         )
+    }
+
+    private class Slots(val manager: SessionManager, val connections: List<FakeSshConnection>, val hostDao: EmptyHostDao)
+
+    private fun slotHarness(forwards: List<PortForwardEntity> = emptyList()): Slots {
+        val tempDir = createTempDir()
+        val hostDao = EmptyHostDao()
+        val dao = FakePortForwardDao().apply { this.forwards = forwards }
+        val manager = newManager(tempDir, hostDao = hostDao, portForwardDao = dao)
+        val connections = CopyOnWriteArrayList<FakeSshConnection>()
+        manager.connectionFactory = { _ ->
+            FakeSshConnection(CoroutineScope(SupervisorJob() + Dispatchers.Default), FakeContext(tempDir))
+                .also { connections += it }
+        }
+        return Slots(manager, connections, hostDao)
+    }
+
+    /** Lets connection [index] succeed and waits for everything attemptConnect does for a saved host. */
+    private fun Slots.finishConnect(index: Int) {
+        val touched = hostDao.touchCalls.get()
+        awaitDial(connections, index)
+        connections[index].connectGate.complete(Unit)
+        waitUntil(message = "timed out waiting for connect #$index to finish") { hostDao.touchCalls.get() > touched }
+    }
+
+    @Test
+    fun slots_areTheLowestFreeOnePerHost_andSurviveAReconnect() {
+        val manager = slotHarness().manager
+        fun slot(id: Long) = summaryOf(manager, id).slot
+
+        val first = manager.openSession(spec().copy(hostId = 1))
+        val second = manager.openSession(spec().copy(hostId = 1))
+        assertEquals(1, slot(first))
+        assertEquals(2, slot(second))
+        assertEquals(1, slot(manager.openSession(spec().copy(hostId = 2))))
+
+        val quick = manager.openSession(spec())
+        assertEquals(1, slot(quick))
+        assertEquals(2, slot(manager.openSession(spec())))
+        assertEquals(1, slot(manager.openSession(spec().copy(username = "other"))))
+
+        manager.closeSession(first)
+        assertEquals(2, slot(second))
+        assertEquals(1, slot(manager.openSession(spec().copy(hostId = 1))))
+
+        manager.beginConnectIfNeeded(second, 80, 24, 8, 16)
+        handleDisconnected(manager, second, clean = true)
+        manager.reconnectNow(second)
+        assertEquals(2, slot(second))
+    }
+
+    @Test
+    fun connect_isToldTheSlot_onlyForAResilientSpec() {
+        val slots = slotHarness()
+        val resilient = spec().copy(hostId = 1, resilientSession = true)
+        listOf(resilient, resilient, spec().copy(hostId = 1)).forEachIndexed { index, spec ->
+            val id = slots.manager.openSession(spec)
+            slots.manager.beginConnectIfNeeded(id, 80, 24, 8, 16)
+            awaitDial(slots.connections, index)
+        }
+
+        assertEquals(listOf(1, 2, null), slots.connections.map { it.resilientSlotSeen })
+    }
+
+    @Test
+    fun resilientBootstrap_namesTheFirstSessionAsBefore_andNumbersTheRest() {
+        assertEquals(
+            "command -v tmux >/dev/null 2>&1 && exec tmux new -A -s shellwave || " +
+                    "echo '[shellwave] tmux not found on this host - staying in a plain shell.'",
+            resilientSessionBootstrap(1),
+        )
+        assertTrue("tmux new -A -s shellwave-2 ||" in resilientSessionBootstrap(2))
+    }
+
+    @Test
+    fun autoStart_skipsAForwardAnotherSessionToTheHostHasRunning() {
+        val forward = PortForwardEntity(
+            id = 7, hostId = 1, type = "LOCAL", bindAddress = null, bindPort = 8080,
+            targetHost = "localhost", targetPort = 80, autoStart = true,
+        )
+        val slots = slotHarness(listOf(forward))
+        fun open(index: Int): Long {
+            val id = slots.manager.openSession(spec().copy(hostId = 1))
+            slots.manager.beginConnectIfNeeded(id, 80, 24, 8, 16)
+            slots.finishConnect(index)
+            return id
+        }
+
+        val first = open(0)
+        open(1)
+        assertEquals(listOf(7L), slots.connections[0].forwardsStarted)
+        assertTrue(slots.connections[1].forwardsStarted.isEmpty())
+
+        runBlocking { slots.manager.stopForward(first, forward.id) }
+        open(2)
+        assertEquals(listOf(7L), slots.connections[2].forwardsStarted)
     }
 }
 
