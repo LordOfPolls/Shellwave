@@ -8,6 +8,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -23,9 +24,12 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -46,6 +50,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.unit.dp
@@ -74,9 +79,11 @@ import io.github.lordofpolls.shellwave.core.db.entities.CredentialEntity
 import io.github.lordofpolls.shellwave.core.db.entities.HostEntity
 import io.github.lordofpolls.shellwave.core.db.entities.decodeAgentKeyIds
 import io.github.lordofpolls.shellwave.core.net.HostReachabilityProbe
+import io.github.lordofpolls.shellwave.core.net.askForLocalNetwork
 import io.github.lordofpolls.shellwave.core.net.sendMagicPacket
 import io.github.lordofpolls.shellwave.core.prefs.AppearancePreferences
 import io.github.lordofpolls.shellwave.core.prefs.AutomationPreferences
+import io.github.lordofpolls.shellwave.core.prefs.NotificationPreferences
 import io.github.lordofpolls.shellwave.core.prefs.PrivacyPreferences
 import io.github.lordofpolls.shellwave.core.prefs.ReachabilityPreferences
 import io.github.lordofpolls.shellwave.core.prefs.SupportPreferences
@@ -92,6 +99,7 @@ import io.github.lordofpolls.shellwave.core.ui.KeyboardInteractiveDialog
 import io.github.lordofpolls.shellwave.core.ui.QuickConnectPasswordDialog
 import io.github.lordofpolls.shellwave.core.ui.QuickConnectSavedHostDialog
 import io.github.lordofpolls.shellwave.core.ui.SupportPromptDialog
+import io.github.lordofpolls.shellwave.core.util.PermissionGate
 import io.github.lordofpolls.shellwave.feature.glance.updateDynamicShortcuts
 import io.github.lordofpolls.shellwave.feature.home.HomeScreen
 import io.github.lordofpolls.shellwave.feature.home.QuickConnectTarget
@@ -132,6 +140,7 @@ import io.github.lordofpolls.shellwave.feature.settings.LicenseScreen
 import io.github.lordofpolls.shellwave.feature.settings.SettingsScreen
 import io.github.lordofpolls.shellwave.feature.settings.TerminalSettingsScreen
 import io.github.lordofpolls.shellwave.service.SessionAlerts
+import io.github.lordofpolls.shellwave.service.SessionService
 import io.github.lordofpolls.shellwave.ssh.AgentKey
 import io.github.lordofpolls.shellwave.ssh.AuthMethod
 import io.github.lordofpolls.shellwave.ssh.ConnectionSpec
@@ -155,6 +164,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import java.io.File
+import java.util.UUID
 import javax.inject.Inject
 
 /**
@@ -235,6 +245,9 @@ private data class PendingCredentialSave(
 class MainActivity : FragmentActivity() {
 
     companion object {
+        private const val STATE_INSTANCE_ID = "instanceId"
+        private const val STATE_NOTIFICATIONS_GRANTED = "notificationsGranted"
+
         /** Set on the notification's PendingIntent by buildNotification - see [handleIntent]. */
         const val EXTRA_OPEN_SESSIONS = "io.github.lordofpolls.shellwave.extra.OPEN_SESSIONS"
 
@@ -313,13 +326,13 @@ class MainActivity : FragmentActivity() {
 
     @Inject internal lateinit var loggingController: SessionLoggingController
 
-    private val requestLocalNetworkPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
+    private val requestPermission =
+        registerForActivityResult(ActivityResultContracts.RequestPermission(), PermissionGate::answered)
 
     private var notificationsGranted = mutableStateOf(true)
-    private val requestNotificationPermission =
-        registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-            notificationsGranted.value = granted
-        }
+
+    // Kept across recreation, which is how PermissionGate knows the successor from a second instance.
+    private var instanceId = UUID.randomUUID().toString()
 
     // Consumed by a LaunchedEffect in setContent, the only scope screenKind lives in.
     private val openSessionsRequested = mutableStateOf(false)
@@ -332,6 +345,11 @@ class MainActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         scriptRunController.attach(this)
+        savedInstanceState?.getString(STATE_INSTANCE_ID)?.let { instanceId = it }
+        savedInstanceState?.let { notificationsGranted.value = it.getBoolean(STATE_NOTIFICATIONS_GRANTED, true) }
+        PermissionGate.attach(this, instanceId, requestPermission)
+        // A fresh root has nothing underneath that could still be handed a pending prompt's answer.
+        if (savedInstanceState == null && isTaskRoot) PermissionGate.answered(false)
         enableEdgeToEdge()
         applyScreenPrivacy(PrivacyPreferences.hideScreenContents(this))
         // A recreated Activity still holds the launch intent, which has already been acted on.
@@ -351,32 +369,6 @@ class MainActivity : FragmentActivity() {
                     }.isSuccess
                 }
             }
-        }
-
-        // Local Network Protection: without this runtime grant, connects to RFC1918/link-local
-        // addresses silently time out instead of failing fast.
-        if (savedInstanceState == null &&
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.CINNAMON_BUN &&
-            ContextCompat.checkSelfPermission(
-                this,
-                Manifest.permission.ACCESS_LOCAL_NETWORK
-            ) != PackageManager.PERMISSION_GRANTED
-        ) {
-            requestLocalNetworkPermission.launch(Manifest.permission.ACCESS_LOCAL_NETWORK)
-        }
-
-        // Sessions work either way; a denial only means less-visible background ones, surfaced by
-        // the quiet banner below.
-        notificationsGranted.value =
-            Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
-                    ContextCompat.checkSelfPermission(
-                        this,
-                        Manifest.permission.POST_NOTIFICATIONS
-                    ) == PackageManager.PERMISSION_GRANTED
-        // Fresh launches only: dismissing the prompt is not a denial, so asking on every recreation
-        // brought it back after each theme change or fold.
-        if (!notificationsGranted.value && savedInstanceState == null) {
-            requestNotificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
 
         setContent {
@@ -899,6 +891,29 @@ class MainActivity : FragmentActivity() {
                     }
                 }
 
+                // Sessions work without the grant, so it is asked for once, when there is first a session
+                // worth keeping an eye on, and never over another prompt.
+                val hostKeyPrompts by hostVerificationGate.pending.collectAsState()
+                val signInPrompts by keyboardInteractiveGate.pending.collectAsState()
+                val askForNotifications = !notificationsGranted.value &&
+                        summaries.any { it.status == SessionStatus.CONNECTED } &&
+                        hostKeyPrompts.isEmpty() && signInPrompts.isEmpty() && !showSupportPrompt &&
+                        shortcutHost == null && pendingSavedHostOffer == null && pendingQuickConnect == null &&
+                        pendingAgentConsent == null && scriptRunController.pending == null &&
+                        scriptRunController.pendingHostChoice == null && scriptRunController.error == null &&
+                        scriptRunController.captureUiState == null
+                LaunchedEffect(askForNotifications) {
+                    if (!askForNotifications) return@LaunchedEffect
+                    // Each resume, so a turn lost to another prompt comes round again.
+                    lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                        if (!NotificationPreferences.wasAsked(this@MainActivity) && !notificationsGranted.value) {
+                            PermissionGate.request(Manifest.permission.POST_NOTIFICATIONS) {
+                                NotificationPreferences.markAsked(this@MainActivity)
+                            }
+                        }
+                    }
+                }
+
                 // The chrome decorates a destination's own root only; anything pushed on top reads
                 // as a focused flow. That is also what hoists the terminal above the nav bar: with
                 // no bottomBar, Scaffold's contentWindowInsets shrink to the status bar and it gets
@@ -925,13 +940,24 @@ class MainActivity : FragmentActivity() {
                                         .consumeWindowInsets(innerPadding)
                                         .imePadding()
                             ) {
-                                val notificationsBannerVisible by notificationsGranted
+                                val notificationsAsked by rememberPrefState { NotificationPreferences.wasAsked(it) }
+                                val bannerDismissed by rememberPrefState { NotificationPreferences.isBannerDismissed(it) }
                                 // Never over the terminal, whose chrome is fixed at two strips - this
                                 // made a third, pushing the grid down. It loses nothing by being
                                 // absent: it is about sessions running in the background, which is not
                                 // what you are looking at.
-                                if (!notificationsBannerVisible && summaries.isNotEmpty() && screen !is Screen.Terminal) {
-                                    NotificationsDeniedBanner()
+                                if (notificationsAsked && !bannerDismissed && !notificationsGranted.value &&
+                                    summaries.isNotEmpty() && screen !is Screen.Terminal
+                                ) {
+                                    NotificationsDeniedBanner(
+                                        onOpenSettings = {
+                                            startActivity(
+                                                Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                                                    .putExtra(Settings.EXTRA_APP_PACKAGE, packageName),
+                                            )
+                                        },
+                                        onDismiss = { NotificationPreferences.dismissBanner(this@MainActivity) },
+                                    )
                                 }
                                 when (val current = screen) {
                                     is Screen.Hosts -> {
@@ -1009,6 +1035,7 @@ class MainActivity : FragmentActivity() {
                                             },
                                             onWakeHost = { host ->
                                                 scope.launch {
+                                                    askForLocalNetwork(this@MainActivity, null)
                                                     val message =
                                                         runCatching { sendMagicPacket(host.macAddress.orEmpty()) }
                                                             .fold(
@@ -1522,7 +1549,32 @@ class MainActivity : FragmentActivity() {
 
     override fun onDestroy() {
         scriptRunController.detach(this)
+        PermissionGate.detach(this, instanceId)
         super.onDestroy()
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString(STATE_INSTANCE_ID, instanceId)
+        outState.putBoolean(STATE_NOTIFICATIONS_GRANTED, notificationsGranted.value)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        // A second instance may have taken the gate over and since gone.
+        PermissionGate.attach(this, instanceId, requestPermission)
+        // Also picks up a grant made in system settings.
+        val granted =
+            Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+                    ContextCompat.checkSelfPermission(
+                        this,
+                        Manifest.permission.POST_NOTIFICATIONS
+                    ) == PackageManager.PERMISSION_GRANTED
+        // Android dropped the notification posted before the grant, so have the service post it again.
+        if (granted && !notificationsGranted.value && sessionManager.summaries.value.isNotEmpty()) {
+            startService(Intent(this, SessionService::class.java))
+        }
+        notificationsGranted.value = granted
     }
 
     // MainActivity is launchMode="singleTop" (see the manifest), so tapping the notification while
@@ -1599,18 +1651,28 @@ private fun ShellwaveNavigationRail(
 
 /** A slim card - it never blocks anything, so a dialog would overstate it. */
 @Composable
-private fun NotificationsDeniedBanner(modifier: Modifier = Modifier) {
+private fun NotificationsDeniedBanner(
+    onOpenSettings: () -> Unit,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
     Card(
+        onClick = onOpenSettings,
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = LocalReadableInset.current)
             .padding(8.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
     ) {
-        Text(
-            "Notifications are off - running sessions won't show a status, and widget and tile script results only flash up briefly. Enable them in system settings.",
-            modifier = Modifier.padding(12.dp),
-            style = MaterialTheme.typography.bodySmall,
-        )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                "Notifications are off - running sessions won't show a status, and widget and tile script results only flash up briefly. Tap to turn them on.",
+                modifier = Modifier.weight(1f).padding(12.dp),
+                style = MaterialTheme.typography.bodySmall,
+            )
+            IconButton(onClick = onDismiss) {
+                Icon(Icons.Default.Close, contentDescription = "Dismiss notifications banner")
+            }
+        }
     }
 }

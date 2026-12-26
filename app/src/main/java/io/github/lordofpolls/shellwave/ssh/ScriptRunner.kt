@@ -2,6 +2,7 @@ package io.github.lordofpolls.shellwave.ssh
 
 import android.content.Context
 import dagger.hilt.android.qualifiers.ApplicationContext
+import io.github.lordofpolls.shellwave.core.net.askForLocalNetwork
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -82,7 +83,7 @@ constructor(
      *
      * This is the foreground call: it raises those prompts and blocks until they are answered.
      * [runCaptureBackground] is the other case. Every hop in [hops] uses the same verifier as the
-     * target.
+     * target. [onConnecting] runs once any permission prompt is answered and dialling starts.
      */
     suspend fun runCapture(
         runLabel: String,
@@ -93,7 +94,10 @@ constructor(
         command: String,
         hops: List<ProxyHop> = emptyList(),
         allowLegacyAlgorithms: Boolean,
+        onConnecting: () -> Unit = {},
     ): CaptureResult {
+        askForLocalNetwork(context, hops.firstOrNull()?.hostname ?: hostname)
+        onConnecting()
         val knownHosts = TofuKnownHostsVerifier(
             File(context.filesDir, KNOWN_HOSTS_FILE_NAME),
             hostVerificationGate,

@@ -40,8 +40,8 @@ import kotlinx.coroutines.withContext
  * Shared by [WolTileService.onClick] and [WakeHostAction] - the only two triggers for a wake.
  * Mirrors the toast shape `MainActivity`'s own Wake menu item uses.
  *
- * On API 36+ `ACCESS_LOCAL_NETWORK` is granted from MainActivity, so a tile or widget tap on an
- * install that has never been opened fails here; the toast carries the exception message.
+ * On API 37+ a wake needs `ACCESS_LOCAL_NETWORK`, which is only ever asked for in the app. A tile or
+ * widget tap never prompts, so without the grant it fails here; the toast carries the exception message.
  */
 internal suspend fun wakeHostWithToast(context: Context, hostId: Long) {
     val hostDao =

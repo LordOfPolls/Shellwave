@@ -7,6 +7,9 @@ import androidx.annotation.VisibleForTesting
 import androidx.core.content.ContextCompat
 import com.termux.terminal.TerminalEmulator
 import dagger.hilt.android.qualifiers.ApplicationContext
+import io.github.lordofpolls.shellwave.core.net.askForLocalNetwork
+import io.github.lordofpolls.shellwave.core.net.localNetworkBlocked
+import io.github.lordofpolls.shellwave.core.net.resolvesLocal
 import io.github.lordofpolls.shellwave.core.db.dao.ColorSchemeDao
 import io.github.lordofpolls.shellwave.core.db.dao.HostDao
 import io.github.lordofpolls.shellwave.core.db.dao.PortForwardDao
@@ -188,6 +191,13 @@ constructor(
     /** Hilt's generated factory cannot omit a defaulted constructor arg, so the test seam is a settable var. */
     @VisibleForTesting
     internal var connectionFactory: (Long) -> SshConnection = ::newConnection
+
+    @VisibleForTesting
+    internal var askForNetwork: suspend (host: String) -> Unit = { askForLocalNetwork(context, it) }
+
+    @VisibleForTesting
+    internal var networkBlocked: suspend (host: String) -> Boolean =
+        { localNetworkBlocked(context) && resolvesLocal(it) }
 
     private val _summaries = MutableStateFlow<List<SessionSummary>>(emptyList())
     val summaries: StateFlow<List<SessionSummary>> = _summaries
@@ -373,6 +383,8 @@ constructor(
     internal fun specOf(id: Long): ConnectionSpec? = entries[id]?.spec
 
     internal fun agentKeysOf(id: Long): List<AgentKey> = entries[id]?.agentKeys.orEmpty()
+
+    private val ConnectionSpec.firstHop get() = proxyHops.firstOrNull()?.hostname ?: hostname
 
     private fun specLabel(spec: ConnectionSpec) = "${spec.username}@${spec.hostname}:${spec.port}"
 
@@ -626,6 +638,15 @@ constructor(
         // the gap between a drop and the next attemptConnect().
         entry.tunnels = emptyMap()
         publish()
+        // An automatic retry has nobody waiting on it, so it never asks.
+        if (!autoRetry) {
+            askForNetwork(entry.spec.firstHop)
+            // Closed while the prompt was up.
+            if (entry.generation.get() != myGeneration) return
+            // Time spent on the prompt is not time spent connecting.
+            entry.attemptStartedAt = SystemClock.elapsedRealtime()
+            publish()
+        }
         val knownHosts = TofuKnownHostsVerifier(
             File(context.filesDir, KNOWN_HOSTS_FILE_NAME),
             hostVerificationGate,
@@ -717,6 +738,8 @@ constructor(
         } catch (e: Exception) {
             val droppedKeys = !entry.connectedOnce && entry.agentKeys.isNotEmpty()
             if (droppedKeys) entry.agentKeys = emptyList()
+            // The lookup can be slow and can't be cancelled, so only a failure it could explain waits on it.
+            val blocked = mayBeLocalNetworkBlock(e, spec, entry.progress) && networkBlocked(spec.firstHop)
             synchronized(entry) {
                 if (entry.generation.get() == myGeneration) {
                     // A server that gave up while the prompt was open fails like a dropped network.
@@ -729,12 +752,17 @@ constructor(
                     // between two attempts. A failure that isn't retried is FAILED.
                     entry.status =
                         if (autoRetry && !entry.noAutoRetry) SessionStatus.RECONNECTING else SessionStatus.FAILED
-                    entry.failure = connectFailureInfo(e, spec, entry.progress).let {
+                    val failure = connectFailureInfo(e, spec, entry.progress, blocked).let {
                         if (droppedKeys) it.copy(body = it.body + "\n$AGENT_OFF_FOR_TAB") else it
                     }
+                    entry.failure = failure
                     // On the error line the user is reading: a notice here can sit behind the keyboard.
-                    entry.error = describeConnectFailure(e, spec, entry.progress) +
-                            if (droppedKeys) "\n$AGENT_OFF_FOR_TAB" else ""
+                    entry.error = if (failure.localNetworkBlocked) {
+                        failure.body
+                    } else {
+                        describeConnectFailure(e, spec, entry.progress) +
+                                if (droppedKeys) "\n$AGENT_OFF_FOR_TAB" else ""
+                    }
                 }
             }
         } finally {

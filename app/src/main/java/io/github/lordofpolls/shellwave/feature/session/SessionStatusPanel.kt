@@ -1,5 +1,6 @@
 package io.github.lordofpolls.shellwave.feature.session
 
+import android.Manifest
 import android.content.ClipData
 import android.os.Build
 import android.os.SystemClock
@@ -46,6 +47,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.lordofpolls.shellwave.core.db.entities.HostEntity
+import io.github.lordofpolls.shellwave.core.net.askForLocalNetwork
+import io.github.lordofpolls.shellwave.core.util.PermissionGate
 import io.github.lordofpolls.shellwave.feature.glance.wakeHostWithToast
 import io.github.lordofpolls.shellwave.ssh.ConnectProgressInfo
 import io.github.lordofpolls.shellwave.ssh.ConnectStep
@@ -113,8 +116,9 @@ internal fun SessionStatusPanel(
 private fun ConnectingPanel(summary: SessionSummary, name: String, onCancel: () -> Unit) {
     val since = summary.attemptStartedAtElapsedRealtime
     val now = rememberElapsedRealtime()
-    var visible by remember(since) { mutableStateOf(SystemClock.elapsedRealtime() - since >= PANEL_DELAY_MS) }
-    LaunchedEffect(since) {
+    // Not keyed on since: it restarts after a permission prompt, which would blank a panel already showing.
+    var visible by remember(summary.id) { mutableStateOf(SystemClock.elapsedRealtime() - since >= PANEL_DELAY_MS) }
+    LaunchedEffect(summary.id) {
         if (!visible) {
             delay((PANEL_DELAY_MS - (SystemClock.elapsedRealtime() - since)).coerceAtLeast(0))
             visible = true
@@ -212,8 +216,19 @@ private fun FailedPanel(summary: SessionSummary, recovery: SessionRecovery, onRe
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(onClick = onRetry) { Text("Retry") }
             when {
+                // The SDK check only repeats what localNetworkBlocked implies, for lint.
+                failure?.localNetworkBlocked == true && Build.VERSION.SDK_INT >= Build.VERSION_CODES.CINNAMON_BUN ->
+                    OutlinedButton(onClick = {
+                        scope.launch { PermissionGate.requestOrOpenSettings(Manifest.permission.ACCESS_LOCAL_NETWORK) }
+                    }) { Text("Allow access") }
+
                 (failure?.kind == FailureKind.TIMED_OUT || failure?.kind == FailureKind.NO_ROUTE) && host?.macAddress != null ->
-                    OutlinedButton(onClick = { scope.launch { wakeHostWithToast(context, host.id) } }) {
+                    OutlinedButton(onClick = {
+                        scope.launch {
+                            askForLocalNetwork(context, null)
+                            wakeHostWithToast(context, host.id)
+                        }
+                    }) {
                         Text("Wake host")
                     }
 

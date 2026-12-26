@@ -98,7 +98,12 @@ data class ConnectFailureInfo(
     val body: String,
     val details: String,
     val hostId: Long? = null,
+    /** Android is withholding the local network, which only the user can change. */
+    val localNetworkBlocked: Boolean = false,
 )
+
+private const val LOCAL_NETWORK_BLOCKED =
+    "Android is blocking Shellwave from your local network. Allow \"Nearby devices\" in the app's permissions, then retry."
 
 // Android reports EHOSTUNREACH and ENETUNREACH as a plain ConnectException, with the errno only in
 // the message (android.system.ErrnoException cannot be referenced from JVM tests).
@@ -214,7 +219,23 @@ private fun failureBody(kind: FailureKind, e: Throwable, tunnelled: Boolean, des
         else -> description
     }
 
-internal fun connectFailureInfo(e: Throwable, spec: ConnectionSpec, progress: ConnectProgressInfo?): ConnectFailureInfo {
+/**
+ * The only failures a missing local network grant can cause: no answer from the hop dialled directly.
+ * Anything past it travels inside the tunnel, out of the permission's reach.
+ */
+internal fun mayBeLocalNetworkBlock(e: Throwable, spec: ConnectionSpec, progress: ConnectProgressInfo?): Boolean {
+    val failed = failedHop(spec, progress)
+    val kind = classifyConnectFailure(e, failed.tunnelled)
+    return (kind == FailureKind.TIMED_OUT || kind == FailureKind.NO_ROUTE) && failed.hop == spec.proxyHops.firstOrNull()
+}
+
+/** [localNetworkBlocked] is that the permission is missing and the first hop's address is local. */
+internal fun connectFailureInfo(
+    e: Throwable,
+    spec: ConnectionSpec,
+    progress: ConnectProgressInfo?,
+    localNetworkBlocked: Boolean = false,
+): ConnectFailureInfo {
     val failed = failedHop(spec, progress)
     val kind = classifyConnectFailure(e, failed.tunnelled)
     val host = failed.hop?.hostname ?: spec.hostname
@@ -222,11 +243,13 @@ internal fun connectFailureInfo(e: Throwable, spec: ConnectionSpec, progress: Co
     val negotiation = e.negotiationFailure()
     val cause = negotiation ?: e
     val causeMessage = if (negotiation != null) negotiation.message?.substringBefore(':') else e.message
+    val blocked = localNetworkBlocked && mayBeLocalNetworkBlock(e, spec, progress)
     return ConnectFailureInfo(
         kind,
         failureHeading(kind, host, port, jumpHost = failed.hop != null, via = failed.via),
-        failureBody(kind, e, failed.tunnelled, describeConnectFailure(e, spec, progress)),
+        if (blocked) LOCAL_NETWORK_BLOCKED else failureBody(kind, e, failed.tunnelled, describeConnectFailure(e, spec, progress)),
         listOfNotNull(cause.javaClass.name, causeMessage).joinToString(": "),
         failed.hop?.hostId,
+        blocked,
     )
 }

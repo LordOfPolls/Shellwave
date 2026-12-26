@@ -229,7 +229,7 @@ internal constructor(
         activeConnection: SshConnection?
     ) {
         val command = substituteParams(script.snippet, values)
-        val startedAt: Long
+        var startedAt = 0L
         val result: CaptureResult
 
         if (activeConnection != null) {
@@ -255,9 +255,8 @@ internal constructor(
                 captureUiState = null
                 return
             }
-            // After the unlock: a biometric prompt sits there as long as the user takes to answer
-            // it, and that wait is not part of how long the script ran.
-            startedAt = System.currentTimeMillis()
+            // Stamped after the unlock and any permission prompt: neither wait is part of how long
+            // the script ran.
             result = scriptRunner.runCapture(
                 "Script: ${script.name}",
                 host.hostname,
@@ -267,6 +266,7 @@ internal constructor(
                 command,
                 spec.proxyHops,
                 spec.allowLegacyAlgorithms,
+                onConnecting = { startedAt = System.currentTimeMillis() },
             )
         }
         val finishedAt = System.currentTimeMillis()

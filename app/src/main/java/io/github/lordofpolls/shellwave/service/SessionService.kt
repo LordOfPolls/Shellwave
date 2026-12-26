@@ -42,8 +42,9 @@ private const val ACTION_DISCONNECT_ALL = "io.github.lordofpolls.shellwave.actio
  * there is no IPC boundary for a `Binder` to cross: this and the Activity are two observers of the
  * same in-process object. The job here is holding [Service.startForeground], which keeps the
  * process alive under memory pressure and Doze, and keeping the notification's session state and
- * "Disconnect all" in step with `SessionManager.summaries`. It starts itself from
- * [SessionManager.openSession] and stops once nothing is left to keep alive.
+ * "Disconnect all" in step with `SessionManager.summaries`. It is started from
+ * [SessionManager.openSession], and again by MainActivity to re-post once notifications are allowed,
+ * and stops once nothing is left to keep alive.
  *
  * [androidx.core.app.ServiceCompat.startForeground] avoids API-level branching for the
  * `foregroundServiceType` overload, and runs whether or not notification permission was granted,
@@ -81,7 +82,11 @@ class SessionService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == ACTION_DISCONNECT_ALL) sessionManager.disconnectAll()
+        if (intent?.action == ACTION_DISCONNECT_ALL) {
+            sessionManager.disconnectAll()
+        } else {
+            startForeground(sessionManager.summaries.value.toNotificationSessions())
+        }
         return START_NOT_STICKY
     }
 

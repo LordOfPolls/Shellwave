@@ -550,7 +550,7 @@ open class SshConnection(
         )
     }
 
-    // The one call needing POST_NOTIFICATIONS, which MainActivity requests up front. Denied,
+    // The one call needing POST_NOTIFICATIONS, which MainActivity asks for after the first connection. Denied,
     // notify() still doesn't throw on API 33+; it just shows nothing.
     private fun notifyForBell() {
         val manager = context.getSystemService(NotificationManager::class.java) ?: return

@@ -32,7 +32,7 @@ fun magicPacket(mac: String): ByteArray? {
 
 /**
  * Wake-on-LAN has no reply, so returning normally means the packet left the phone and nothing more.
- * Covered by the `ACCESS_LOCAL_NETWORK` permission MainActivity already requests.
+ * Needs `ACCESS_LOCAL_NETWORK` on API 37+. In-app callers ask through [askForLocalNetwork] first.
  */
 suspend fun sendMagicPacket(mac: String) {
     val payload = magicPacket(mac) ?: throw IllegalArgumentException("\"$mac\" is not a MAC address")

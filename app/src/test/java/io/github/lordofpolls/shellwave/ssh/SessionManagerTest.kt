@@ -282,6 +282,91 @@ private class FakeSshConnection(
 
 class SessionManagerTest {
 
+    private fun fakeConnections(manager: SessionManager, tempDir: File): List<FakeSshConnection> {
+        val connections = CopyOnWriteArrayList<FakeSshConnection>()
+        manager.connectionFactory = { _ ->
+            FakeSshConnection(CoroutineScope(SupervisorJob() + Dispatchers.Default), FakeContext(tempDir))
+                .also { connections += it }
+        }
+        return connections
+    }
+
+    @Test
+    fun localNetwork_isAskedForByTheUsersAttemptAndNeverByAnAutomaticRetry() {
+        val tempDir = createTempDir()
+        val manager = newManager(tempDir)
+        val connections = fakeConnections(manager, tempDir)
+        val asked = CopyOnWriteArrayList<String>()
+        manager.askForNetwork = { asked += it }
+
+        val id = manager.openSession(spec())
+        manager.beginConnectIfNeeded(id, 80, 24, 8, 16)
+        waitUntil(message = "no connect()") { connections.size == 1 && connections[0].connectStarted }
+        connections[0].connectGate.complete(Unit)
+        waitUntil(message = "not CONNECTED") { summaryOf(manager, id).status == SessionStatus.CONNECTED }
+        handleDisconnected(manager, id, clean = false)
+        manager.reconnectNow(id) // cuts the backoff short; the attempt is still the loop's
+        waitUntil(message = "no retry") { connections.size == 2 && connections[1].connectStarted }
+
+        assertEquals(listOf("example.invalid"), asked.toList())
+        manager.closeSession(id)
+    }
+
+    @Test
+    fun localNetwork_aTabClosedWhileThePromptIsUpDoesNotConnect() {
+        val tempDir = createTempDir()
+        val manager = newManager(tempDir)
+        val connections = fakeConnections(manager, tempDir)
+        val asking = CompletableDeferred<Unit>()
+        val answer = CompletableDeferred<Unit>()
+        val returned = CompletableDeferred<Unit>()
+        manager.askForNetwork = {
+            asking.complete(Unit)
+            answer.await()
+            returned.complete(Unit)
+        }
+
+        val id = manager.openSession(spec())
+        manager.beginConnectIfNeeded(id, 80, 24, 8, 16)
+        runBlocking { withTimeout(5_000) { asking.await() } }
+        manager.closeSession(id)
+        answer.complete(Unit)
+        runBlocking { withTimeout(5_000) { returned.await() } }
+        Thread.sleep(100) // nothing to wait on: the point is that no connect() follows
+
+        assertFalse(connections.single().connectStarted)
+    }
+
+    @Test
+    fun localNetwork_isLookedUpOnlyForAFailureItCouldExplain() {
+        val tempDir = createTempDir()
+        val manager = newManager(tempDir)
+        val connections = fakeConnections(manager, tempDir)
+        val lookups = AtomicInteger()
+        manager.networkBlocked = {
+            lookups.incrementAndGet()
+            true
+        }
+
+        fun fail(error: Exception): SessionSummary {
+            val id = manager.openSession(spec())
+            manager.beginConnectIfNeeded(id, 80, 24, 8, 16)
+            val connection = connections.last()
+            connection.connectError = error
+            connection.connectGate.complete(Unit)
+            waitUntil(message = "not FAILED") { summaryOf(manager, id).status == SessionStatus.FAILED }
+            return summaryOf(manager, id)
+        }
+
+        fail(UserAuthException("Exhausted available authentication methods"))
+        assertEquals(0, lookups.get())
+
+        val blocked = fail(java.net.SocketTimeoutException("connect timed out"))
+        assertEquals(1, lookups.get())
+        assertTrue(blocked.failure!!.localNetworkBlocked)
+        assertEquals(blocked.failure!!.body, blocked.error)
+    }
+
     private val notices = CopyOnWriteArrayList<String>()
     private val alerts = CopyOnWriteArrayList<String>()
 

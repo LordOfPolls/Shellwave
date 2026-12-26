@@ -235,6 +235,34 @@ class ConnectFailureTest {
     }
 
     @Test
+    fun blockedLocalNetwork_isSaidInsteadOfBlamingTheServer() {
+        val timeout = SocketTimeoutException("connect timed out")
+        for (e in listOf(timeout, java.net.NoRouteToHostException("nope"))) {
+            val info = connectFailureInfo(e, spec(), null, localNetworkBlocked = true)
+            assertTrue(info.localNetworkBlocked)
+            assertEquals(
+                "Android is blocking Shellwave from your local network. " +
+                    "Allow \"Nearby devices\" in the app's permissions, then retry.",
+                info.body,
+            )
+        }
+        assertTrue(connectFailureInfo(timeout, spec(bastion), at(0, ConnectStep.CONNECTING), true).localNetworkBlocked)
+        assertFalse(connectFailureInfo(timeout, spec(), null).localNetworkBlocked)
+    }
+
+    @Test
+    fun blockedLocalNetwork_isNotBlamedForOtherFailuresOrPastTheFirstHop() {
+        val timeout = SocketTimeoutException("x")
+        val channel = OpenFailException("direct-tcpip", OpenFailException.Reason.CONNECT_FAILED, "no")
+        listOf(
+            connectFailureInfo(ConnectException("Connection refused"), spec(), null, true),
+            connectFailureInfo(channel, spec(bastion), at(1, ConnectStep.CONNECTING), true),
+            connectFailureInfo(timeout, spec(bastion), at(1, ConnectStep.CONNECTING), true),
+            connectFailureInfo(timeout, spec(bastion), at(1, ConnectStep.SIGNING_IN), true),
+        ).forEach { assertFalse(it.heading, it.localNetworkBlocked) }
+    }
+
+    @Test
     fun needsUserAction_onlyForFailuresARetryCannotFix() {
         fun exhausted(cause: Throwable) = UserAuthException("Exhausted available authentication methods", UserAuthException(cause))
 
