@@ -1,41 +1,45 @@
-Shellwave is an open-source SSH client and terminal for Android phones, tablets and foldables. Connect to your Linux servers, Raspberry Pi or homelab with SFTP, port forwarding and sessions that survive a dropped connection.
+Shellwave is an open source SSH client and terminal for Android phones, tablets and foldables. Connect to a Linux server, Raspberry Pi or homelab, move files over SFTP, and pick up where you left off when the connection drops.
 
-It exists because every mobile SSH client makes you choose between convenient and trustworthy — and that's a stupid choice.
+It exists because every mobile SSH client makes you choose between convenient and trustworthy, and that's a stupid choice.
+
+No account, no ads, no analytics.
 
 Sessions that survive
-Your train goes into a tunnel and the connection drops. When the signal comes back, your session is still there — reconnected without re-typing a password, and with optional tmux-backed sessions, reattached with scrollback intact. You don't do anything. Hosts can also keep a persistent session running, so you can close the app and come back to exactly where you left off.
+Your train goes into a tunnel and the connection drops. When the signal comes back, Shellwave reconnects with your saved login. You don't do anything. Turn on resilient sessions for a host with tmux and you land back in the same shell, with whatever you left running still running. Close the app, come back tomorrow, same place.
 
 Nothing is trusted for you
-Host keys are checked the first time you connect and remembered after that, with the fingerprint shown so you can check it yourself. If a host key ever changes, Shellwave stops you before you go any further. There is no accept-all mode, and a script running from a widget or a tile never answers a prompt on your behalf.
+The first time you connect, Shellwave shows you the host key's fingerprint so you can check it, then remembers it. If the key ever changes, Shellwave stops you before you go any further. There is no accept-all mode, and a script running from a widget or a tile never answers a prompt on your behalf.
 
 Your keys stay on your device
-Password, an imported private key, a key generated on your device (Ed25519, ECDSA or RSA), OpenSSH certificates, or keyboard-interactive/2FA — whatever you already use. Everything is encrypted on-device, with hardware-backed protection on phones that support it, and an optional biometric lock. You can generate a key on the device and install it in a host's authorized_keys without the private key ever leaving the phone.
+Use a password, an imported private key, a key generated on your phone (Ed25519, ECDSA or RSA), an OpenSSH certificate, or keyboard-interactive/2FA. Saved passwords and private keys are encrypted on your device, with an optional biometric lock.
+- Create a key that lives in your phone's secure hardware, if it has any. It can't be exported, not even by you.
+- Ask for your fingerprint every time a key signs.
+- Install a new key in a host's authorized_keys. The private half never leaves the phone.
+- Forward your SSH agent. You pick the keys, and confirm them when you connect.
+
+File transfer
+Browse a host's files over SFTP from inside a session. Upload, download, rename, move, copy, compress and delete. Need to change one line in a config file? Edit it in place, with syntax highlighting for common formats.
 
 Save yourself the typing
-Save commands or scripts against a host, with parameters you fill in when you run them. Watch them run live, run them in the background and check back later, or fire them into a session you already have open. You can launch a script from the app itself, a home-screen widget, an app shortcut, or a Quick Settings tile. The same widget and tile can wake a sleeping machine with Wake-on-LAN.
+Save commands or scripts against a host, with parameters you fill in when you run them. Watch them run live, run them in the background and check back later, or fire them into a session you already have open. Launch them from the app, a home screen widget, an app shortcut or a Quick Settings tile. There's a widget and a tile for waking a sleeping machine with Wake-on-LAN, too.
 
 Networking, done properly
 - Local and remote port forwarding
 - A SOCKS5 proxy
-- Jump host/bastion chaining through multiple hops
-- Import your existing ~/.ssh/config as-is — hosts, ports, users, keys, jump hosts, Match blocks
+- Jump hosts, chained through as many bastions as you've inflicted on yourself
+- Import hosts from your ~/.ssh/config, jump hosts included. Keys aren't in that file, so you choose one for each host.
 Forwarded ports and the proxy bind to loopback unless you say otherwise.
 
-File transfer
-Browse a host's files over SFTP from inside a session: upload, download, rename and delete without switching apps.
-
 A real terminal
-256 colours, wide character support, correct cursor and scroll handling. If you use vim, tmux, or htop, they will look and behave the way you expect. No weird redraws, no broken keys, no compromises. Search the scrollback, log a session to a file, and the visible screen is readable by TalkBack.
+256 colours and truecolour, wide characters, and a key bar with the keys your phone keyboard forgot. vim, tmux and htop work as you'd expect. Search the scrollback, log a session to a file, or have TalkBack read the visible screen.
 
 Built with foldables in mind
-On unfolded or wide screens you get a two-pane layout, host list next to the terminal. Tabletop mode keeps the terminal above the hinge and the keyboard below it. Fold or unfold mid-session and nothing drops.
+On wide or unfolded screens you get your sessions next to the terminal, or the terminal at full width. Tabletop mode keeps the terminal above the hinge and the key bar below it. Fold or unfold mid-session and nothing drops.
 
 Make it look like yours
-A handful of bundled monospace fonts, or bring your own. Colour schemes like Solarized, Gruvbox, Nord, Dracula, Tango and Campbell, plus a full editor if you want to build your own. A key bar you can customise per host with macros and layouts. Material You colour throughout.
+Put hosts in coloured groups, so production looks like production. Pick a bundled monospace font or bring your own. Use Solarized, Gruvbox, Nord, Dracula, Tango or Campbell, or build your own colour scheme. Fonts, colours and key bar layouts can all be set per host, and the key bar takes macros. Material You colour throughout.
 
 Privacy
-No usage data, no analytics, no crash reporting. Shellwave only connects to the hosts you tell it to — nothing else.
+No usage data, no analytics, no crash reporting. Shellwave only connects to the hosts you give it. The one exception is the Play Store build, which also talks to Google Play Billing for an optional one-time tip. The tip doesn't unlock anything, and the F-Droid build leaves it out entirely.
 
-The Play Store build has an optional one-time tip for the developer. It does not unlock anything, and the F-Droid build leaves it out entirely.
-
-Open source, GNU GPLv3.
+Requires Android 12 or later. Open source, GNU GPLv3.

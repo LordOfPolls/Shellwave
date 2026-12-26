@@ -1,1 +1,1 @@
-Open-source SSH client and terminal with SFTP, port forwarding and jump hosts
+Open source SSH client and terminal with SFTP, tmux sessions and port forwarding
