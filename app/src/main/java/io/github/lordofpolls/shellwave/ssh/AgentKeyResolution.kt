@@ -3,6 +3,7 @@ package io.github.lordofpolls.shellwave.ssh
 import androidx.fragment.app.FragmentActivity
 import io.github.lordofpolls.shellwave.core.crypto.CredentialVault
 import io.github.lordofpolls.shellwave.core.db.entities.CredentialEntity
+import io.github.lordofpolls.shellwave.core.db.entities.HostEntity
 import io.github.lordofpolls.shellwave.core.db.entities.credentialLabel
 
 /**
@@ -31,6 +32,9 @@ internal suspend fun resolveAgentKeys(
 /** Where a connection ends up: the target and every jump host on the way, not how it signs in. */
 internal fun sameDestination(a: ConnectionSpec, b: ConnectionSpec): Boolean =
     a.route() == b.route()
+
+internal fun ConnectionSpec.dials(host: HostEntity): Boolean =
+    hostname == host.hostname && port == host.port && username == host.username
 
 private fun ConnectionSpec.route() =
     proxyHops.map { Triple(it.hostname, it.port, it.username) } + Triple(hostname, port, username)

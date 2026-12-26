@@ -1,6 +1,7 @@
 package io.github.lordofpolls.shellwave.ssh
 
 import net.schmizz.sshj.common.Buffer
+import io.github.lordofpolls.shellwave.core.db.entities.HostEntity
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -54,5 +55,16 @@ class AgentKeyResolutionTest {
         assertFalse(sameDestination(spec(), spec(user = "root")))
         assertFalse(sameDestination(spec(hops = arrayOf(hop("j1"))), spec(hops = arrayOf(hop("j2")))))
         assertFalse(sameDestination(spec(), spec(hops = arrayOf(hop("j1")))))
+    }
+
+    @Test
+    fun dials_isFalseOnceTheHostsAddressWasEdited() {
+        val host = HostEntity(
+            label = null, hostname = "a", port = 22, username = "u", credentialId = 1L, lastConnectedAt = null, createdAt = 0L,
+        )
+        assertTrue(spec().dials(host))
+        assertFalse(spec().dials(host.copy(hostname = "b")))
+        assertFalse(spec().dials(host.copy(port = 2222)))
+        assertFalse(spec().dials(host.copy(username = "root")))
     }
 }

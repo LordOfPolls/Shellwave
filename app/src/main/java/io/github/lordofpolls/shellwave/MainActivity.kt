@@ -151,6 +151,7 @@ import io.github.lordofpolls.shellwave.ssh.KeyEnrolment
 import io.github.lordofpolls.shellwave.ssh.KeyboardInteractiveGate
 import io.github.lordofpolls.shellwave.ssh.ScriptRunner
 import io.github.lordofpolls.shellwave.ssh.SessionManager
+import io.github.lordofpolls.shellwave.ssh.dials
 import io.github.lordofpolls.shellwave.ssh.SessionStatus
 import io.github.lordofpolls.shellwave.ssh.SignatureGate
 import io.github.lordofpolls.shellwave.ssh.resolveAgentKeys
@@ -432,9 +433,14 @@ class MainActivity : FragmentActivity() {
                     return true
                 }
 
+                // Plain `remember`: restored after process death, it could ask at launch.
+                var sessionWentWell by remember { mutableStateOf(false) }
+
                 // A tab switch is never a push, so any screen mid-flow inside the previous tab is
                 // dropped.
                 fun selectDestination(dest: AppDestination) {
+                    // Off to do something else, so not the moment to ask for a review or donation.
+                    sessionWentWell = false
                     destination = dest
                     subStack = emptyList()
                 }
@@ -503,8 +509,6 @@ class MainActivity : FragmentActivity() {
                 }
                 // Declared before the effect that reads it, so leaving the terminal is judged first.
                 val targetStatus = summaries.firstOrNull { it.id == targetSessionId }?.status
-                // Plain `remember`: restored after process death, it could ask at launch.
-                var sessionWentWell by remember { mutableStateOf(false) }
                 LaunchedEffect(terminalOnTop, targetStatus) {
                     sessionWentWell = sessionWentWell(sessionWentWell, terminalOnTop, targetStatus)
                 }
@@ -696,7 +700,12 @@ class MainActivity : FragmentActivity() {
 
                 // These used to end in a live connection and still must, so a dead session is retried.
                 fun resumeSaved(host: HostEntity) {
-                    val session = sessionToResume(sessionManager.summaries.value, host.id, viewedSessionIds)
+                    // One still live from before the host's address was edited goes to the old address.
+                    val sessions = sessionManager.summaries.value.filter {
+                        it.status == SessionStatus.FAILED || it.status == SessionStatus.DISCONNECTED ||
+                            sessionManager.specOf(it.id)?.dials(host) == true
+                    }
+                    val session = sessionToResume(sessions, host.id, viewedSessionIds)
                     if (session == null) {
                         connectSaved(host)
                         return
@@ -1137,8 +1146,6 @@ class MainActivity : FragmentActivity() {
                                             loggingController = loggingController,
                                             hosts = hosts,
                                             onNewSession = {
-                                                // On the way to connect again, so not the moment to ask for anything.
-                                                sessionWentWell = false
                                                 selectDestination(AppDestination.HOSTS)
                                             },
                                             onNewSessionOnHost = { connectSaved(it) },
