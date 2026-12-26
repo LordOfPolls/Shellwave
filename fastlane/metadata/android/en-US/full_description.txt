@@ -40,6 +40,6 @@ Make it look like yours
 Put hosts in coloured groups, so production looks like production. Pick a bundled monospace font or bring your own. Use Solarized, Gruvbox, Nord, Dracula, Tango or Campbell, or build your own colour scheme. Fonts, colours and key bar layouts can all be set per host, and the key bar takes macros. Material You colour throughout.
 
 Privacy
-No usage data, no analytics, no crash reporting. Shellwave only connects to the hosts you give it. The one exception is the Play Store build, which also talks to Google Play Billing for an optional one-time tip. The tip doesn't unlock anything, and the F-Droid build leaves it out entirely.
+No usage data, no analytics, no crash reporting. Shellwave only connects to the hosts you give it. The one exception is the Play Store build, which also talks to Google Play for an optional one-time tip and to ask for a review. The tip doesn't unlock anything, and the F-Droid build leaves out both.
 
 Requires Android 12 or later. Open source, GNU GPLv3.

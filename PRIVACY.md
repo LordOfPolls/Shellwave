@@ -92,7 +92,6 @@ The third-party services are Google Play Billing and Google Play In-App Review, 
 Uninstalling Shellwave, or clearing its data in Android settings, removes everything the app stores.
 Deleting a host also removes its saved password, unless another host uses it.
 SSH keys stay until you delete them on the Keys screen.
-Passwords you replaced in version 1.12.0 or earlier can remain on your device until you clear the app's data.
 Files you exported or downloaded stay where you put them.
 
 ## Children's privacy

@@ -64,7 +64,8 @@ terminal the full width.
 - Per-host terminal profile, colour scheme and key bar layout, each overriding a global default.
 - 256-colour and truecolour output, wide characters, alternate screen.
 - No analytics, no telemetry, no crash reporting. It talks to the hosts you give it, and nothing
-  else.
+  else. The one exception is the Google Play build, which also talks to Google Play for the tip and
+  reviews.
 
 ## Install
 
