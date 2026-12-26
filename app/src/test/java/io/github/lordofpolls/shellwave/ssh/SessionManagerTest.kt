@@ -1447,13 +1447,18 @@ class SessionManagerTest {
     fun connect_isToldTheSlot_onlyForAResilientSpec() {
         val slots = slotHarness()
         val resilient = spec().copy(hostId = 1, resilientSession = true)
-        listOf(resilient, resilient, spec().copy(hostId = 1)).forEachIndexed { index, spec ->
+        val ids = listOf(resilient, resilient, spec().copy(hostId = 1)).mapIndexed { index, spec ->
             val id = slots.manager.openSession(spec)
             slots.manager.beginConnectIfNeeded(id, 80, 24, 8, 16)
             awaitDial(slots.connections, index)
+            id
         }
-
         assertEquals(listOf(1, 2, null), slots.connections.map { it.resilientSlotSeen })
+
+        handleDisconnected(slots.manager, ids[1], clean = true)
+        slots.manager.reconnectNow(ids[1])
+        awaitDial(slots.connections, 3)
+        assertEquals(2, slots.connections[3].resilientSlotSeen)
     }
 
     @Test

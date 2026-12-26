@@ -274,15 +274,15 @@ constructor(
     internal fun openSession(spec: ConnectionSpec, agentKeys: List<AgentKey> = emptyList()): Long {
         val id = nextId.getAndIncrement()
         val connection = connectionFactory(id)
-        // Always includes the port, non-default or otherwise: two sessions to the same host on
-        // different ports are otherwise distinguishable only by status glyph, which the list pane
-        // makes worse by showing several sessions side by side.
         // One lock for choosing and inserting, so two concurrent opens can't share a slot.
         synchronized(publishLock) {
             entries[id] = Entry(
                 id,
                 lowestFreeSlot(spec),
                 spec,
+                // Always includes the port, non-default or otherwise: two sessions to the same host on
+                // different ports are otherwise distinguishable only by status glyph, which the list pane
+                // makes worse by showing several sessions side by side.
                 specLabel(spec),
                 agentKeys.toList(),
                 connection,
@@ -586,7 +586,8 @@ constructor(
 
     private fun runsElsewhere(entry: Entry, forwardId: Long): Boolean =
         entries.values.any {
-            it !== entry && it.spec.hostId == entry.spec.hostId && it.tunnels[forwardId]?.state == TunnelState.RUNNING
+            it !== entry && it.status == SessionStatus.CONNECTED && it.spec.hostId == entry.spec.hostId &&
+                    it.tunnels[forwardId]?.state == TunnelState.RUNNING
         }
 
     private fun handleForwardStopped(id: Long, forwardId: Long, error: String?) {

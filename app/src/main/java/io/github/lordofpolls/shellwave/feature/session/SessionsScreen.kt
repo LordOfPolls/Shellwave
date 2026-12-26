@@ -201,6 +201,11 @@ internal fun SessionsScreen(
         scope.launch { navigator.navigateTo(ListDetailPaneScaffoldRole.Detail, id) }
     }
 
+    // Closing the selected session falls back to another without a tap to report it.
+    LaunchedEffect(selectedId) {
+        if (summaries.none { it.id == initialSessionId }) onSessionSelected(selectedId)
+    }
+
     // Keyed on [initialSessionId] instead of `Unit`: the terminal is not always torn down between
     // two requests, since `openTerminal` is idempotent when it is already on top, so a session
     // opened while one is showing changes this parameter without recomposing the screen from
@@ -240,10 +245,11 @@ internal fun SessionsScreen(
                 sendToCurrentScripts + captureScripts.filter { it.targetHostId == null || it.targetHostId == current?.hostId }
             }
 
+        val currentHost = current?.hostId?.let { id -> hosts.firstOrNull { it.id == id } }
+
         // The rail is the terminal's whole top strip. Three rows died here - a status header
         // restating the rail's own status word, a permanent bell toggle, and always-visible
         // Download/Upload links. One MoreVert replaced them.
-        val currentHost = current?.hostId?.let { id -> hosts.firstOrNull { it.id == id } }
         SessionChipRail(
             sessions =
                 summaries.map { summary ->

@@ -46,9 +46,9 @@ data class SessionChipModel(
 
 /**
  * The terminal's top strip: tap switches session, long-press closes, a trailing `+` opens Hosts as
- * a picker (or, with a [currentHostName], a menu offering another session there first), and [overflow] stays pinned at the right edge. It is the terminal's only session
- * indicator; it once shared the screen with a status header, so a connecting session said
- * "CONNECTING" twice.
+ * a picker (or, with a [currentHostName], a menu offering another session there first), and
+ * [overflow] stays pinned at the right edge. It is the terminal's only session indicator; it once
+ * shared the screen with a status header, so a connecting session said "CONNECTING" twice.
  *
  * Chips carry the square without the word, which a rail of `■ LIVE BETTY` would spend half its
  * width restating. Each chip pays that back with `stateDescription = statusWord(status)` on a
@@ -101,7 +101,7 @@ fun SessionChipRail(
                 NewSessionChip(
                     onClick = { if (currentHostName == null) onNewSession() else menuExpanded = true },
                 )
-                DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
+                DropdownMenu(expanded = menuExpanded && currentHostName != null, onDismissRequest = { menuExpanded = false }) {
                     DropdownMenuItem(
                         text = { Text("New session on $currentHostName") },
                         onClick = { menuExpanded = false; onNewSessionOnCurrentHost() },

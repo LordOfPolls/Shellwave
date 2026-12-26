@@ -127,7 +127,6 @@ fun HomeScreen(
     reachabilityEnabled: Boolean = false,
     onQuickConnect: (QuickConnectTarget) -> Unit,
     onConnectSaved: (HostEntity) -> Unit,
-    /** The recent chips: back to the host's session if it has one, else connect. */
     onResumeSaved: (HostEntity) -> Unit = onConnectSaved,
     /** Session ids in the order last viewed, newest last. */
     viewedSessionIds: List<Long> = emptyList(),
@@ -525,7 +524,6 @@ private fun GroupEditDialog(group: GroupEntity, onSave: (GroupEntity) -> Unit, o
 private val TRANSITIONAL_OR_LIVE =
     setOf(SessionStatus.CONNECTED, SessionStatus.CONNECTING, SessionStatus.RECONNECTING)
 
-/** The session to go back to for a host: a live one over a dead one, then the last viewed, then the newest. */
 internal fun sessionToResume(sessions: List<SessionSummary>, hostId: Long, viewedIds: List<Long>): SessionSummary? =
     sessions.filter { it.hostId == hostId }.maxWithOrNull(
         compareBy<SessionSummary> { it.status in TRANSITIONAL_OR_LIVE }
