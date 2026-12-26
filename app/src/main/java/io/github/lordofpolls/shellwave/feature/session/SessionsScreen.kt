@@ -177,6 +177,8 @@ internal fun SessionsScreen(
         return
     }
 
+    val closeSession = rememberSessionCloser(summaries, hosts, sessionManager::closeSession)
+
     val view = LocalView.current
     DisposableEffect(view) {
         view.keepScreenOn = true
@@ -262,7 +264,7 @@ internal fun SessionsScreen(
                 },
             selectedId = selectedId,
             onSelect = ::selectSession,
-            onClose = sessionManager::closeSession,
+            onClose = closeSession,
             onNewSession = onNewSession,
             currentHostName = currentHost?.let { it.label ?: it.hostname },
             onNewSessionOnCurrentHost = { currentHost?.let(onNewSessionOnHost) },
@@ -291,7 +293,7 @@ internal fun SessionsScreen(
                     onRunScript = if (runnableHere.isEmpty()) null else ({
                         scriptPickerOpen = true
                     }),
-                    onClose = current?.let { { sessionManager.closeSession(it.id) } },
+                    onClose = current?.let { { closeSession(it.id) } },
                     onSearch = searchController::show,
                     isLogging = isLogging,
                     onStartLogging = loggingController::requestStart,
@@ -321,6 +323,7 @@ internal fun SessionsScreen(
             navigator = navigator,
             selectedId = selectedId,
             onSelect = ::selectSession,
+            onClose = closeSession,
             summaries = summaries,
             hosts = hosts,
             recovery = remember(hosts, onEditHost, onReconnect) { SessionRecovery(hosts, onEditHost, onReconnect) },

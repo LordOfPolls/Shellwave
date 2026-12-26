@@ -54,6 +54,7 @@ internal fun SessionsSplitLayout(
     navigator: ThreePaneScaffoldNavigator<Long>,
     selectedId: Long,
     onSelect: (Long) -> Unit,
+    onClose: (Long) -> Unit,
     summaries: List<SessionSummary>,
     hosts: List<HostEntity>,
     recovery: SessionRecovery,
@@ -116,7 +117,7 @@ internal fun SessionsSplitLayout(
                             selectedId = selectedId,
                             onSelect = onSelect,
                             onReconnect = recovery.onReconnect,
-                            onClose = sessionManager::closeSession,
+                            onClose = onClose,
                             modifier = Modifier.fillMaxSize(),
                         )
                     }

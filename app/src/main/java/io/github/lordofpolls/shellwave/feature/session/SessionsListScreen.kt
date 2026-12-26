@@ -40,6 +40,7 @@ fun SessionsListScreen(
     onOpenHosts: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val closeSession = rememberSessionCloser(summaries, hosts, onClose)
     Scaffold(
         modifier = modifier,
         // MainActivity's Scaffold already applied the system bar insets; defaults would apply them
@@ -77,7 +78,7 @@ fun SessionsListScreen(
                         selected = null,
                         onClick = { onOpenSession(summary.id) },
                         onReconnect = { onReconnect(summary.id) },
-                        onClose = { onClose(summary.id) },
+                        onClose = { closeSession(summary.id) },
                     )
                 }
             }
