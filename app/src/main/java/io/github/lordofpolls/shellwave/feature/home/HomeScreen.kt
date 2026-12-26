@@ -372,7 +372,12 @@ fun HomeScreen(
                                 ?: Reachability.UNKNOWN else null,
                             scripts = hostScriptActions(host, scripts, onRunScript),
                             onClick = {
-                                if (session != null) onOpenSession(session.id) else onConnectSaved(host)
+                                // A dead session opens as it is, to show why it ended.
+                                if (session != null && session.status !in TRANSITIONAL_OR_LIVE) {
+                                    onOpenSession(session.id)
+                                } else {
+                                    onResumeSaved(host)
+                                }
                             },
                             onNewSession = session?.let { { onConnectSaved(host) } },
                             liveCount = liveSessions.count {
