@@ -1,6 +1,30 @@
 # Changelog
 
 
+## 1.14.0 - 2026-12-27
+
+### New
+- Open several sessions to one host
+- Warn before closing a session that runs port forwards
+- Ask for Play Store reviews and time the donation prompt by successful use
+- Correct a wrong password, paste SSH commands and use a key from quick connect
+- Include host groups, colours and order in the config export
+- Show which hosts and keys need a password or private key after a config import
+
+### Fixed
+- Resume the session shown after another is closed
+- Ask for permissions when they're needed and explain a blocked local network
+- Time the review prompt better and don't resume a session at a host's old address
+- Open an edited host's new address from its card too
+- Replace lost hardware keys and restore re-entered keys after a config import
+- Keep each screen's state when the layout changes between phone and wide
+
+### Documentation
+- Refresh the listing text and phone screenshots
+- Say what the Play build talks to and drop a stale password note
+
+[Every commit in this release](https://github.com/LordOfPolls/Shellwave/compare/1.13.0...1.14.0)
+
 ## 1.13.0 - 2026-12-25
 
 ### New

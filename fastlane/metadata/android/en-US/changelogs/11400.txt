@@ -1,0 +1,14 @@
+New:
+- Open several sessions to one host
+- Correct a wrong password and retry
+- Paste an SSH command or use a key in quick connect
+- Config export keeps host groups, colours and order
+- See what needs a password or key after an import
+- Warning before closing a session with port forwards
+
+Fixed:
+- Permissions are asked for when needed
+- A blocked local network is explained
+- Edited hosts connect to their new address
+- Lost hardware keys can be replaced
+- Screens keep their state when folding
