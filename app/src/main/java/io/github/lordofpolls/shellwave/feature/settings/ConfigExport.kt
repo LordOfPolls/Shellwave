@@ -6,6 +6,7 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import io.github.lordofpolls.shellwave.core.db.ShellwaveDatabase
 import io.github.lordofpolls.shellwave.core.db.entities.ColorSchemeEntity
 import io.github.lordofpolls.shellwave.core.db.entities.CredentialEntity
+import io.github.lordofpolls.shellwave.core.db.entities.GroupEntity
 import io.github.lordofpolls.shellwave.core.db.entities.HostEntity
 import io.github.lordofpolls.shellwave.core.db.entities.KeyBarLayoutEntity
 import io.github.lordofpolls.shellwave.core.db.entities.PortForwardEntity
@@ -14,6 +15,7 @@ import io.github.lordofpolls.shellwave.core.db.entities.TerminalProfileEntity
 import io.github.lordofpolls.shellwave.core.prefs.AppearancePreferences
 import io.github.lordofpolls.shellwave.core.prefs.AutomationPreferences
 import io.github.lordofpolls.shellwave.core.prefs.BellPreferences
+import io.github.lordofpolls.shellwave.core.prefs.HostListPreferences
 import io.github.lordofpolls.shellwave.core.prefs.PrivacyPreferences
 import io.github.lordofpolls.shellwave.core.prefs.ReachabilityPreferences
 import io.github.lordofpolls.shellwave.core.prefs.SessionLayoutPreferences
@@ -52,6 +54,7 @@ fun buildConfigExport(
     terminalProfiles: List<TerminalProfileEntity>,
     colorSchemes: List<ColorSchemeEntity>,
     keyBarLayouts: List<KeyBarLayoutEntity>,
+    hostGroups: List<GroupEntity>,
     settings: Map<String, Any?>,
     exportedAt: Instant,
 ): String =
@@ -78,8 +81,20 @@ fun buildConfigExport(
                 // an imported host should start with forwarding off.
                 "macAddress" to host.macAddress,
                 "allowLegacyAlgorithms" to host.allowLegacyAlgorithms,
+                "groupId" to host.groupId,
+                "color" to host.color,
+                "position" to host.position,
                 "createdAt" to host.createdAt,
                 "lastConnectedAt" to host.lastConnectedAt,
+            )
+        },
+        "hostGroups" to hostGroups.map { group ->
+            jsonOf(
+                "id" to group.id,
+                "name" to group.name,
+                "color" to group.color,
+                "collapsed" to group.collapsed,
+                "position" to group.position,
             )
         },
         // Identity only. The sealed columns and their IVs must never be listed here.
@@ -189,6 +204,7 @@ constructor(
                     terminalProfiles = db.terminalProfileDao().getAll(),
                     colorSchemes = db.colorSchemeDao().getAll(),
                     keyBarLayouts = db.keyBarLayoutDao().getAll(),
+                    hostGroups = db.groupDao().observeAll().first(),
                     settings = settings(),
                     exportedAt = Instant.now(),
                 )
@@ -206,6 +222,7 @@ constructor(
     private fun settings(): Map<String, Any?> =
         mapOf(
             "themeMode" to AppearancePreferences.getThemeMode(context).name,
+            "hostSort" to HostListPreferences.sort(context).name,
             "colourTheme" to AppearancePreferences.getColourTheme(context).name,
             "exactSchemeColours" to AppearancePreferences.getExactSchemeColours(context),
             "bellMode" to BellPreferences.get(context).name,

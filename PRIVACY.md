@@ -65,7 +65,7 @@ Shellwave only learns whether you passed, and never sees your fingerprint or fac
 
 ## Data you choose to export
 
-A config export contains your hosts, scripts and settings, including public keys and when you last connected to each host.
+A config export contains your hosts, host groups, scripts and settings, including public keys and when you last connected to each host.
 It contains no passwords, private keys or script output.
 It isn't encrypted, so check your scripts for anything secret before you share it.
 Session logs and downloaded files go wherever you choose to save them.

@@ -2,6 +2,7 @@ package io.github.lordofpolls.shellwave.feature.settings
 
 import io.github.lordofpolls.shellwave.core.db.entities.ColorSchemeEntity
 import io.github.lordofpolls.shellwave.core.db.entities.CredentialEntity
+import io.github.lordofpolls.shellwave.core.db.entities.GroupEntity
 import io.github.lordofpolls.shellwave.core.db.entities.HostEntity
 import io.github.lordofpolls.shellwave.core.db.entities.KeyBarLayoutEntity
 import io.github.lordofpolls.shellwave.core.db.entities.PortForwardEntity
@@ -52,6 +53,7 @@ class ConfigExportTest {
         colorSchemes: List<ColorSchemeEntity> = emptyList(),
         keyBarLayouts: List<KeyBarLayoutEntity> = emptyList(),
         settings: Map<String, Any?> = mapOf("themeMode" to "DARK"),
+        hostGroups: List<GroupEntity> = emptyList(),
     ) = buildConfigExport(
         hosts = hosts,
         credentials = credentials,
@@ -60,13 +62,18 @@ class ConfigExportTest {
         terminalProfiles = terminalProfiles,
         colorSchemes = colorSchemes,
         keyBarLayouts = keyBarLayouts,
+        hostGroups = hostGroups,
         settings = settings,
         exportedAt = Instant.parse("2026-08-25T10:00:00Z"),
     )
 
     @Test
     fun carriesNoSealedSecretFromTheCredentialTable() {
-        val json = export()
+        val json =
+            export(
+                hosts = listOf(host.copy(groupId = 6, color = -1, position = 0)),
+                hostGroups = listOf(GroupEntity(id = 6, name = "Home", color = -1, position = 0)),
+            )
 
         // Raw text, not the parsed tree: a secret under any key name at any depth still fails.
         assertFalse(json.contains("SEALED-SECRET-MARKER"))
@@ -122,6 +129,7 @@ class ConfigExportTest {
             "terminalProfiles",
             "colourSchemes",
             "keyBarLayouts",
+            "hostGroups",
         ).forEach { key -> assertTrue(key, parsed.has(key)) }
         assertEquals(0, parsed.getJSONArray("scripts").length())
     }

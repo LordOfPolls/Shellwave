@@ -8,9 +8,12 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import io.github.lordofpolls.shellwave.core.crypto.CredentialType
 import io.github.lordofpolls.shellwave.core.db.ShellwaveDatabase
 import io.github.lordofpolls.shellwave.core.db.dao.ColorSchemeDao
+import io.github.lordofpolls.shellwave.core.db.dao.GroupDao
+import io.github.lordofpolls.shellwave.core.db.dao.HostDao
 import io.github.lordofpolls.shellwave.core.db.dao.TerminalProfileDao
 import io.github.lordofpolls.shellwave.core.db.entities.ColorSchemeEntity
 import io.github.lordofpolls.shellwave.core.db.entities.CredentialEntity
+import io.github.lordofpolls.shellwave.core.db.entities.GroupEntity
 import io.github.lordofpolls.shellwave.core.db.entities.HostEntity
 import io.github.lordofpolls.shellwave.core.db.entities.KeyBarLayoutEntity
 import io.github.lordofpolls.shellwave.core.db.entities.PortForwardEntity
@@ -20,16 +23,22 @@ import io.github.lordofpolls.shellwave.core.db.entities.TerminalProfileEntity
 import io.github.lordofpolls.shellwave.core.prefs.AppearancePreferences
 import io.github.lordofpolls.shellwave.core.prefs.BellMode
 import io.github.lordofpolls.shellwave.core.prefs.BellPreferences
+import io.github.lordofpolls.shellwave.core.prefs.HostSort
 import io.github.lordofpolls.shellwave.core.prefs.PrivacyPreferences
 import io.github.lordofpolls.shellwave.core.prefs.ColourTheme
+import io.github.lordofpolls.shellwave.core.prefs.HostListPreferences
 import io.github.lordofpolls.shellwave.core.prefs.ReachabilityInterval
 import io.github.lordofpolls.shellwave.core.prefs.ReachabilityPreferences
 import io.github.lordofpolls.shellwave.core.prefs.SessionLayoutPreferences
 import io.github.lordofpolls.shellwave.core.prefs.ThemeMode
 import io.github.lordofpolls.shellwave.core.prefs.WidgetPreferences
 import io.github.lordofpolls.shellwave.feature.glance.ScriptWidget
+import io.github.lordofpolls.shellwave.feature.home.buildSections
+import io.github.lordofpolls.shellwave.feature.home.positionsFor
+import io.github.lordofpolls.shellwave.feature.home.seedManualOrder
 import io.github.lordofpolls.shellwave.terminal.parseAnsiColorsOrNull
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import org.json.JSONException
 import org.json.JSONObject
@@ -51,6 +60,9 @@ data class ParsedConfig(
     val colorSchemes: List<ColorSchemeEntity>,
     val keyBarLayouts: List<KeyBarLayoutEntity>,
     val settings: ImportedSettings,
+    val hostGroups: List<GroupEntity> = emptyList(),
+    /** False for a file written before groups and manual order were exported. */
+    val hasOrder: Boolean = false,
 )
 
 data class ImportedSettings(
@@ -68,6 +80,7 @@ data class ImportedSettings(
     val automationWasEnabled: Boolean? = null,
     val widgetPinnedScriptIds: List<Long> = emptyList(),
     val quickSettingsTileScriptId: Long? = null,
+    val hostSort: HostSort? = null,
 )
 
 data class ConfigImportSummary(
@@ -79,11 +92,13 @@ data class ConfigImportSummary(
     val colourSchemes: Int = 0,
     val keyBarLayouts: Int = 0,
     val notes: List<String> = emptyList(),
+    val groups: Int = 0,
 ) {
     fun lines(): List<String> {
         val counts =
             listOfNotNull(
                 counted(hosts, "host"),
+                counted(groups, "group"),
                 counted(credentials, "credential"),
                 counted(portForwards, "tunnel"),
                 counted(scripts, "script"),
@@ -132,6 +147,8 @@ fun parseConfigImport(text: String): ParsedConfig {
             colorSchemes = root.objects("colourSchemes").map { it.toColorScheme() },
             keyBarLayouts = root.objects("keyBarLayouts").map { it.toKeyBarLayout() },
             settings = root.optJSONObject("settings").toImportedSettings(),
+            hostGroups = root.objects("hostGroups").map { it.toGroup() },
+            hasOrder = root.has("hostGroups"),
         ).also(::validate)
     } catch (e: JSONException) {
         throw IllegalArgumentException("That export is missing something Shellwave needs: ${e.message}")
@@ -151,6 +168,9 @@ private fun validate(config: ParsedConfig) {
         require(CredentialType.entries.any { it.name == credential.type }) {
             "Credential \"${credential.label ?: credential.id}\" has an unknown type, \"${credential.type}\"."
         }
+    }
+    config.hostGroups.forEach {
+        require(it.name.isNotBlank()) { "Host group ${it.id} has a blank name." }
     }
     config.hosts.forEach {
         requirePort(it.port, "Host \"${it.importName()}\"")
@@ -191,6 +211,18 @@ private fun JSONObject.toHost(): HostEntity =
         proxyJumpHostId = longOrNull("proxyJumpHostId"),
         macAddress = stringOrNull("macAddress"),
         allowLegacyAlgorithms = optBoolean("allowLegacyAlgorithms"),
+        groupId = longOrNull("groupId"),
+        color = intOrNull("color"),
+        position = intOrNull("position"),
+    )
+
+private fun JSONObject.toGroup(): GroupEntity =
+    GroupEntity(
+        id = getLong("id"),
+        name = getString("name"),
+        color = getInt("color"),
+        collapsed = optBoolean("collapsed"),
+        position = intOrNull("position"),
     )
 
 private fun JSONObject.toCredential(): CredentialEntity =
@@ -290,6 +322,7 @@ private fun JSONObject?.toImportedSettings(): ImportedSettings {
         widgetPinnedScriptIds =
             (0 until (pinned?.length() ?: 0)).mapNotNull { pinned?.optLong(it) },
         quickSettingsTileScriptId = longOrNull("quickSettingsTileScriptId"),
+        hostSort = enumOrNull(stringOrNull("hostSort")),
     )
 }
 
@@ -362,18 +395,32 @@ constructor(
             parsed.credentials.associate { it.id to db.credentialDao().insert(it.copy(id = 0)) }
         notes += credentialNotes(parsed.credentials)
 
+        // Before anything is added, so the file's rows can only land behind what is on screen.
+        seedIfTurningManualOn(
+            parsed.settings.hostSort,
+            HostListPreferences.sort(context),
+            db.hostDao(),
+            db.groupDao(),
+        )
+        val (groupIds, groupsAdded) = importGroups(parsed.hostGroups, db.groupDao())
+        var arriving = repointHosts(parsed.hosts, credentialIds, groupIds, notes)
+        if (parsed.hasOrder) {
+            val (renumbered, placed) =
+                placeAfterExisting(
+                    arriving,
+                    device = db.hostDao().observeAll().first(),
+                    groups = db.groupDao().observeAll().first(),
+                )
+            db.hostDao().setPositions(renumbered)
+            arriving = placed
+        }
+
         val hostIds = mutableMapOf<Long, Long>()
-        parsed.hosts.forEach { host ->
-            val credentialId = credentialIds[host.credentialId]
-            if (credentialId == null) {
-                notes += "${host.importName()}: skipped - it names a credential the file does not contain."
-                return@forEach
-            }
+        arriving.forEach { host ->
             hostIds[host.id] =
                 db.hostDao().insert(
                     host.copy(
                         id = 0,
-                        credentialId = credentialId,
                         terminalProfileId = host.terminalProfileId?.let { profileIds[it] },
                         colorSchemeId = host.colorSchemeId?.let { schemeIds[it] },
                         keyBarLayoutId = host.keyBarLayoutId?.let { layoutIds[it] },
@@ -424,6 +471,7 @@ constructor(
                     terminalProfiles = profileIds.size,
                     colourSchemes = schemeIds.size,
                     keyBarLayouts = layoutIds.size,
+                    groups = groupsAdded,
                 ),
             scriptIds = scriptIds,
         )
@@ -434,6 +482,7 @@ constructor(
         scriptIds: Map<Long, Long>,
         notes: MutableList<String>,
     ) {
+        settings.hostSort?.let { HostListPreferences.setSort(context, it) }
         settings.themeMode?.let { AppearancePreferences.setThemeMode(context, it) }
         settings.colourTheme?.let { AppearancePreferences.setColourTheme(context, it) }
         settings.exactSchemeColours?.let { AppearancePreferences.setExactSchemeColours(context, it) }
@@ -525,6 +574,105 @@ internal fun tileScriptToSet(current: Long?, imported: Long?, notes: MutableList
 }
 
 private fun HostEntity.importName(): String = label ?: "$username@$hostname"
+
+internal suspend fun seedIfTurningManualOn(
+    imported: HostSort?,
+    current: HostSort,
+    hostDao: HostDao,
+    groupDao: GroupDao,
+) {
+    if (imported != HostSort.MANUAL || current == HostSort.MANUAL) return
+    seedManualOrder(
+        hostDao.observeAll().first(),
+        groupDao.observeAll().first(),
+        current,
+        groupDao::setPositions,
+        hostDao::setPositions,
+    )
+}
+
+/**
+ * Moves [hosts] onto this device's credential and group ids, keeping their own file ids. A host whose
+ * login isn't there is dropped; one whose group isn't there is left ungrouped.
+ */
+internal fun repointHosts(
+    hosts: List<HostEntity>,
+    credentialIds: Map<Long, Long>,
+    groupIds: Map<Long, Long>,
+    notes: MutableList<String>,
+): List<HostEntity> =
+    hosts.mapNotNull { host ->
+        val credentialId = credentialIds[host.credentialId]
+        if (credentialId == null) {
+            notes += "${host.importName()}: skipped - it names a credential the file does not contain."
+            return@mapNotNull null
+        }
+        host.copy(credentialId = credentialId, groupId = host.groupId?.let { groupIds[it] })
+    }
+
+/**
+ * A file group with the same name as one already here is that group. Returns the id each file group
+ * ended up with, and how many rows were added.
+ */
+internal suspend fun importGroups(groups: List<GroupEntity>, dao: GroupDao): Pair<Map<Long, Long>, Int> {
+    fun GroupEntity.key() = name.trim().lowercase()
+    val device = dao.observeAll().first().sortedBy { it.position ?: Int.MAX_VALUE }
+    val idsByName = device.asReversed().associate { it.key() to it.id }.toMutableMap()
+    val fresh =
+        groups.sortedBy { it.position ?: Int.MAX_VALUE }
+            .distinctBy { it.key() }
+            .filter { it.key() !in idsByName }
+    var next: Int? = null
+    if (device.isNotEmpty() && fresh.isNotEmpty()) {
+        val (renumbered, after) = slotsAfter(device.map { it.id to it.position })
+        dao.setPositions(renumbered)
+        next = after
+    }
+    fresh.forEachIndexed { index, group ->
+        idsByName[group.key()] =
+            dao.insert(
+                group.copy(id = 0, name = group.name.trim(), position = next?.plus(index) ?: group.position),
+            )
+    }
+    return groups.associate { it.id to idsByName.getValue(it.key()) } to fresh.size
+}
+
+/**
+ * Manual-order slots that put [arriving] behind what each section of [device] already holds. Returns
+ * the device hosts to renumber, and [arriving] with its new slots.
+ */
+internal fun placeAfterExisting(
+    arriving: List<HostEntity>,
+    device: List<HostEntity>,
+    groups: List<GroupEntity>,
+): Pair<Map<Long, Int>, List<HostEntity>> {
+    val renumbered = mutableMapOf<Long, Int>()
+    val slots = mutableMapOf<Long, Int>()
+    val bySection = arriving.groupBy { it.groupId }
+    buildSections(device, groups, HostSort.MANUAL).forEach { section ->
+        val joining = bySection[section.group?.id].orEmpty()
+        if (joining.isEmpty() || section.hosts.isEmpty()) return@forEach
+        val (seeded, after) = slotsAfter(section.hosts.map { it.id to it.position })
+        renumbered += seeded
+        joining.sortedBy { it.position ?: Int.MAX_VALUE }
+            .forEachIndexed { index, host -> slots[host.id] = after + index }
+    }
+    return renumbered to arriving.map { host -> slots[host.id]?.let { host.copy(position = it) } ?: host }
+}
+
+/**
+ * The first free slot after [shown], which is in displayed order. A row with no slot sorts last, so
+ * then every row has to be numbered before anything can follow it.
+ */
+private fun slotsAfter(shown: List<Pair<Long, Int?>>): Pair<Map<Long, Int>, Int> {
+    val taken = shown.mapNotNull { it.second }
+    // Halfway leaves room to append without overflowing; anything past it came from an odd file.
+    return if (taken.size == shown.size && taken.max() < Int.MAX_VALUE / 2) {
+        emptyMap<Long, Int>() to taken.max() + 1
+    } else {
+        positionsFor(shown.map { it.first }) to shown.size
+    }
+}
 
 internal suspend fun importTerminalProfiles(
     profiles: List<TerminalProfileEntity>,

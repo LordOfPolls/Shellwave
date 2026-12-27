@@ -1,8 +1,10 @@
 package io.github.lordofpolls.shellwave.feature.settings
 
+import io.github.lordofpolls.shellwave.core.db.dao.GroupDao
 import io.github.lordofpolls.shellwave.core.db.dao.TerminalProfileDao
 import io.github.lordofpolls.shellwave.core.db.entities.ColorSchemeEntity
 import io.github.lordofpolls.shellwave.core.db.entities.CredentialEntity
+import io.github.lordofpolls.shellwave.core.db.entities.GroupEntity
 import io.github.lordofpolls.shellwave.core.db.entities.HostEntity
 import io.github.lordofpolls.shellwave.core.db.entities.KeyBarLayoutEntity
 import io.github.lordofpolls.shellwave.core.db.entities.PortForwardEntity
@@ -10,16 +12,22 @@ import io.github.lordofpolls.shellwave.core.db.entities.ScriptEntity
 import io.github.lordofpolls.shellwave.core.db.entities.TerminalProfileEntity
 import io.github.lordofpolls.shellwave.core.prefs.BellMode
 import io.github.lordofpolls.shellwave.core.prefs.ColourTheme
+import io.github.lordofpolls.shellwave.core.prefs.HostSort
 import io.github.lordofpolls.shellwave.core.prefs.ReachabilityInterval
 import io.github.lordofpolls.shellwave.core.prefs.ThemeMode
+import io.github.lordofpolls.shellwave.feature.home.buildSections
+import io.github.lordofpolls.shellwave.feature.host.InMemoryHostDao
 import io.github.lordofpolls.shellwave.terminal.DEFAULT_COLOR_SCHEME
 import io.github.lordofpolls.shellwave.terminal.ansiColors
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.json.JSONObject
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -143,6 +151,7 @@ class ConfigImportTest {
                 "widgetPinnedScriptIds" to listOf(5L),
                 "quickSettingsTileScriptId" to 5L,
             ),
+        hostGroups: List<GroupEntity> = emptyList(),
     ) = buildConfigExport(
         hosts = hosts,
         credentials = credentials,
@@ -151,6 +160,7 @@ class ConfigImportTest {
         terminalProfiles = listOf(profile),
         colorSchemes = listOf(scheme),
         keyBarLayouts = listOf(layout),
+        hostGroups = hostGroups,
         settings = settings,
         exportedAt = Instant.parse("2026-08-25T10:00:00Z"),
     )
@@ -328,6 +338,199 @@ class ConfigImportTest {
         assertEquals(1, notes.size)
     }
 
+    private class FakeGroupDao(vararg seeded: GroupEntity) : GroupDao {
+        val rows = seeded.associateBy { it.id }.toMutableMap()
+        private var nextId = 100L
+
+        override fun observeAll(): Flow<List<GroupEntity>> = flowOf(rows.values.sortedBy { it.name.lowercase() })
+
+        override suspend fun insert(group: GroupEntity): Long {
+            val id = nextId++
+            rows[id] = group.copy(id = id)
+            return id
+        }
+
+        override suspend fun update(group: GroupEntity) = TODO()
+
+        override suspend fun delete(group: GroupEntity) = TODO()
+
+        override suspend fun setPosition(id: Long, position: Int) {
+            rows[id] = rows.getValue(id).copy(position = position)
+        }
+    }
+
+    private val home = GroupEntity(id = 6, name = "Home", color = -65536, collapsed = true, position = 1)
+    private val work = GroupEntity(id = 7, name = "Work", color = -16711936, position = 0)
+
+    @Test
+    fun groupsColoursAndOrderSurviveTheRoundTrip() {
+        val hosts = listOf(jumpHost.copy(groupId = 6, color = -1, position = 1), host.copy(groupId = 7, position = 0))
+
+        val parsed = parseConfigImport(export(hosts = hosts, hostGroups = listOf(home, work)))
+
+        assertEquals(hosts, parsed.hosts)
+        assertEquals(listOf(home, work), parsed.hostGroups)
+        assertTrue(parsed.hasOrder)
+    }
+
+    @Test
+    fun aFileFromBeforeGroupsReadsAsItDidThen() {
+        val old = JSONObject(export())
+        old.remove("hostGroups")
+        val hosts = old.getJSONArray("hosts")
+        (0 until hosts.length()).forEach { index ->
+            listOf("groupId", "color", "position").forEach { hosts.getJSONObject(index).remove(it) }
+        }
+
+        val parsed = parseConfigImport(old.toString())
+
+        assertEquals(listOf(jumpHost, host), parsed.hosts)
+        assertTrue(parsed.hostGroups.isEmpty())
+        assertEquals(false, parsed.hasOrder)
+    }
+
+    @Test
+    fun aBlankGroupNameIsRefused() {
+        val thrown =
+            assertThrows(IllegalArgumentException::class.java) {
+                parseConfigImport(export(hostGroups = listOf(home.copy(name = "  "))))
+            }
+        assertTrue(thrown.message, "blank name" in thrown.message!!)
+    }
+
+    @Test
+    fun sameNamedGroupsBecomeOneAndKeepTheDevicesLook() {
+        val existing = GroupEntity(id = 1, name = "home", color = 5, collapsed = false, position = 3)
+        val dao = FakeGroupDao(existing)
+        val file = listOf(home.copy(name = " HOME "), work, work.copy(id = 8, name = "work "))
+
+        val (ids, added) = runBlocking { importGroups(file, dao) }
+
+        assertEquals(1, added)
+        assertEquals(mapOf(6L to 1L, 7L to 100L, 8L to 100L), ids)
+        assertEquals(existing, dao.rows[1])
+        assertEquals(4, dao.rows.getValue(100).position)
+    }
+
+    @Test
+    fun newGroupsFollowDeviceGroupsThatWereNeverOrdered() {
+        val dao = FakeGroupDao(GroupEntity(id = 1, name = "b", color = 0), GroupEntity(id = 2, name = "a", color = 0))
+
+        runBlocking { importGroups(listOf(work, home), dao) }
+
+        assertEquals(
+            listOf("a", "b", "Work", "Home"),
+            dao.rows.values.sortedBy { it.position }.map { it.name },
+        )
+    }
+
+    @Test
+    fun hostsAreRepointedAndOnlyOnesWithoutALoginAreSkipped() {
+        val notes = mutableListOf<String>()
+        val hosts =
+            listOf(
+                host.copy(id = 1, groupId = 6),
+                host.copy(id = 2, groupId = 999),
+                host.copy(id = 3, label = "orphan", credentialId = 404),
+            )
+
+        val kept = repointHosts(hosts, credentialIds = mapOf(3L to 30L), groupIds = mapOf(6L to 60L), notes = notes)
+
+        assertEquals(
+            listOf(host.copy(id = 1, credentialId = 30, groupId = 60), host.copy(id = 2, credentialId = 30, groupId = null)),
+            kept,
+        )
+        assertEquals(listOf("orphan: skipped - it names a credential the file does not contain."), notes)
+    }
+
+    @Test
+    fun aSlotNearTheTopOfTheRangeIsRenumberedRatherThanOverflowed() {
+        val device = listOf(host.copy(id = 10, groupId = null, position = Int.MAX_VALUE))
+
+        val (renumbered, placed) = placeAfterExisting(listOf(host.copy(id = 1, groupId = null)), device, emptyList())
+
+        assertEquals(mapOf(10L to 0), renumbered)
+        assertEquals(1, placed.single().position)
+    }
+
+    @Test
+    fun importedHostsFollowTheOnesAlreadyInTheirSection() {
+        val group = home.copy(id = 1)
+        // In DAO order. "b" was placed by hand, "a" never was.
+        val device =
+            listOf(
+                host.copy(id = 10, label = "a", groupId = null, position = null),
+                host.copy(id = 11, label = "b", groupId = null, position = 0),
+                host.copy(id = 12, label = "c", groupId = 1, position = 4),
+            )
+        val arriving =
+            listOf(
+                host.copy(id = 1, label = "d", groupId = null, position = null),
+                host.copy(id = 2, label = "e", groupId = null, position = 0),
+                host.copy(id = 3, label = "f", groupId = 1, position = null),
+                host.copy(id = 4, label = "g", groupId = 2, position = 7),
+            )
+
+        val (renumbered, placed) = placeAfterExisting(arriving, device, listOf(group, work.copy(id = 2)))
+
+        assertEquals(mapOf(11L to 0, 10L to 1), renumbered)
+        assertEquals(listOf(3, 2, 5, 7), placed.map { it.position })
+        val merged = device.map { it.copy(position = renumbered[it.id] ?: it.position) } + placed
+        assertEquals(
+            listOf("b", "a", "e", "d"),
+            buildSections(merged, listOf(group), HostSort.MANUAL).last().hosts.filter { it.groupId == null }.map { it.label },
+        )
+    }
+
+    @Test
+    fun theSortModeRoundTripsAndAnUnknownOrAbsentOneIsLeftAlone() {
+        fun sortIn(settings: Map<String, Any?>) = parseConfigImport(export(settings = settings)).settings.hostSort
+
+        assertEquals(HostSort.MANUAL, sortIn(mapOf("hostSort" to "MANUAL")))
+        assertNull(sortIn(mapOf("hostSort" to "SIDEWAYS")))
+        assertNull(sortIn(emptyMap()))
+    }
+
+    @Test
+    fun turningManualOnByImportMovesNothingAlreadyThere() {
+        val groups = FakeGroupDao(home.copy(id = 1, name = "b", position = null), work.copy(id = 2, name = "a", position = 9))
+        // Seeded in DAO order, with stale slots that alphabetical mode never shows.
+        val hosts =
+            InMemoryHostDao(
+                host.copy(id = 10, label = "a", groupId = null, position = 5),
+                host.copy(id = 11, label = "b", groupId = null, position = 0),
+                host.copy(id = 12, label = "c", groupId = 1, position = null),
+            )
+        fun shown(sort: HostSort, extra: List<HostEntity> = emptyList()) =
+            runBlocking {
+                buildSections(hosts.observeAll().first() + extra, groups.observeAll().first(), sort)
+                    .map { section -> section.group?.name to section.hosts.map { it.label } }
+            }
+        val before = shown(HostSort.ALPHABETICAL)
+
+        runBlocking { seedIfTurningManualOn(HostSort.MANUAL, HostSort.ALPHABETICAL, hosts, groups) }
+
+        assertEquals(before, shown(HostSort.MANUAL))
+        val (renumbered, placed) =
+            placeAfterExisting(
+                listOf(host.copy(id = 1, label = "0 imported", groupId = null, position = 0)),
+                runBlocking { hosts.observeAll().first() },
+                runBlocking { groups.observeAll().first() },
+            )
+        assertTrue(renumbered.isEmpty())
+        assertEquals(listOf("a", "b", "0 imported"), shown(HostSort.MANUAL, placed).last().second)
+    }
+
+    @Test
+    fun manualOrderAlreadyOnIsNotRenumbered() {
+        val hosts = InMemoryHostDao(host.copy(id = 10, position = 5))
+
+        runBlocking { seedIfTurningManualOn(HostSort.MANUAL, HostSort.MANUAL, hosts, FakeGroupDao()) }
+        runBlocking { seedIfTurningManualOn(HostSort.RECENT, HostSort.ALPHABETICAL, hosts, FakeGroupDao()) }
+
+        assertEquals(5, hosts.rows.getValue(10).position)
+    }
+
     @Test
     fun theCredentialNotesMatchWhatTheFileHeld() {
         val password = credential
@@ -345,10 +548,10 @@ class ConfigImportTest {
     @Test
     fun summaryCountsReadAsProse() {
         val summary =
-            ConfigImportSummary(hosts = 2, credentials = 1, keyBarLayouts = 3, notes = listOf("a note"))
+            ConfigImportSummary(hosts = 2, groups = 2, credentials = 1, keyBarLayouts = 3, notes = listOf("a note"))
 
         assertEquals(
-            listOf("Imported 2 hosts, 1 credential, 3 key bar layouts.", "a note"),
+            listOf("Imported 2 hosts, 2 groups, 1 credential, 3 key bar layouts.", "a note"),
             summary.lines(),
         )
         assertEquals(listOf("That file held nothing to import."), ConfigImportSummary().lines())

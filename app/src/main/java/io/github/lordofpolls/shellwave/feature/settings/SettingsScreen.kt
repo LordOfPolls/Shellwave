@@ -384,7 +384,7 @@ private fun ConfigExportRow(onExport: suspend (Uri) -> Unit) {
 
     SettingsRow(
         title = "Export configuration",
-        description = "Writes your hosts, tunnels, scripts and settings to a JSON file, without passwords " +
+        description = "Writes your hosts, groups, tunnels, scripts and settings to a JSON file, without passwords " +
                 "or private keys. Hardware keys can't be backed up or moved, so make sure there's another way " +
                 "into those servers before you uninstall.",
         onClick = { launcher.launch("shellwave-config-${LocalDate.now()}.json") },

@@ -37,6 +37,19 @@ fun buildSections(
 /** Renumbered from the displayed order, never swapped in place: null and duplicate slots can't corrupt it. */
 fun positionsFor(ids: List<Long>): Map<Long, Int> = ids.withIndex().associate { (i, id) -> id to i }
 
+/** Numbers every section as [sort] shows it now, so turning manual order on moves nothing. */
+suspend fun seedManualOrder(
+    hosts: List<HostEntity>,
+    groups: List<GroupEntity>,
+    sort: HostSort,
+    setGroupPositions: suspend (Map<Long, Int>) -> Unit,
+    setHostPositions: suspend (Map<Long, Int>) -> Unit,
+) {
+    val shown = buildSections(hosts, groups, sort)
+    setGroupPositions(positionsFor(shown.mapNotNull { it.group?.id }))
+    shown.forEach { section -> setHostPositions(positionsFor(section.hosts.map { it.id })) }
+}
+
 fun swapped(ids: List<Long>, index: Int, delta: Int): List<Long> {
     val target = index + delta
     if (index !in ids.indices || target !in ids.indices) return ids

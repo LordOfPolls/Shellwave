@@ -195,9 +195,7 @@ fun HomeScreen(
                                 // Seeded before the pref flips, or the list renders unseeded for a frame.
                                 scope.launch {
                                     // Unfiltered, so a search in progress doesn't leave hidden hosts unseeded.
-                                    val shown = buildSections(hosts, groups, sort)
-                                    onSetGroupPositions(positionsFor(shown.mapNotNull { it.group?.id }))
-                                    shown.forEach { onSetHostPositions(positionsFor(it.hosts.map { h -> h.id })) }
+                                    seedManualOrder(hosts, groups, sort, onSetGroupPositions, onSetHostPositions)
                                     HostListPreferences.setSort(context, picked)
                                 }
                             } else {
