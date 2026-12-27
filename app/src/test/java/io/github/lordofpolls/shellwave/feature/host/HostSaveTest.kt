@@ -55,6 +55,16 @@ private class SchemeRows(val rows: MutableMap<Long, ColorSchemeEntity>) : ColorS
 }
 
 private class CredentialRows(val rows: MutableMap<Long, CredentialEntity>) : CredentialDao {
+    override suspend fun fillEmptyKey(
+        id: Long,
+        keystoreAlias: String,
+        secretIv: ByteArray,
+        secretCiphertext: ByteArray,
+        passphraseIv: ByteArray?,
+        passphraseCiphertext: ByteArray?,
+        certificate: String?,
+    ): Int = TODO()
+    override suspend fun replaceHardwareKey(id: Long, expectedAlias: String?, alias: String, publicKeyText: String): Int = TODO()
     override suspend fun getById(id: Long) = rows[id]
     override fun observeAll(): Flow<List<CredentialEntity>> = TODO()
     override suspend fun insert(credential: CredentialEntity): Long = TODO()
@@ -187,6 +197,21 @@ class HostSaveTest {
         assertEquals(setOf(1L), profiles.rows.keys)
         assertEquals(setOf(1L), schemes.rows.keys)
         assertEquals(setOf(2L), rows.keys)
+    }
+
+    @Test
+    fun aFailedSaveKeepsAKeyThatWasFilledForIt() {
+        // A restored key filled in by this save looks new to saveHost.
+        rows[3L] = credential(3, "PRIVATE_KEY")
+        val hosts = hostsWith(host).apply { failWrites = true }
+
+        assertThrows(IllegalStateException::class.java) {
+            runBlocking {
+                saveHost(host.copy(credentialId = 3), null, null, hosts, profiles, schemes, credentials, newCredential = true)
+            }
+        }
+
+        assertEquals(setOf(1L, 2L, 3L), rows.keys)
     }
 
     @Test

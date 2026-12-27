@@ -20,8 +20,8 @@ class KeyLabelsTest {
 
     @Test
     fun hardwareKeyShowsItsSecurityLevel() {
-        assertEquals("ECDSA · StrongBox", keyDescription(hardwareKey("a"), hardwareLevels = mapOf("a" to HardwareKeyLevel.STRONGBOX)))
-        assertEquals("ECDSA · Secure hardware", keyDescription(hardwareKey("a"), hardwareLevels = mapOf("a" to HardwareKeyLevel.SECURE_HARDWARE)))
+        assertEquals("ECDSA · StrongBox", keyDescription(hardwareKey("a"), hardwareLevels = mapOf("a" to Result.success(HardwareKeyLevel.STRONGBOX))))
+        assertEquals("ECDSA · Secure hardware", keyDescription(hardwareKey("a"), hardwareLevels = mapOf("a" to Result.success(HardwareKeyLevel.SECURE_HARDWARE))))
     }
 
     @Test
@@ -31,7 +31,12 @@ class KeyLabelsTest {
 
     @Test
     fun hardwareKeyWithAnUnreadableEntryIsMissing() {
-        assertEquals("ECDSA · Missing", keyDescription(hardwareKey("a"), hardwareLevels = mapOf("a" to null)))
+        assertEquals("ECDSA · Missing", keyDescription(hardwareKey("a"), hardwareLevels = mapOf("a" to Result.success(null))))
+    }
+
+    @Test
+    fun aKeystoreThatCannotBeReadDoesNotCountAsMissing() {
+        assertEquals("ECDSA", keyDescription(hardwareKey("a"), hardwareLevels = mapOf("a" to Result.failure(IllegalStateException()))))
     }
 
     @Test

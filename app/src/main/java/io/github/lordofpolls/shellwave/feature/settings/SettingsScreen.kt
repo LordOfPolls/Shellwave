@@ -384,8 +384,9 @@ private fun ConfigExportRow(onExport: suspend (Uri) -> Unit) {
 
     SettingsRow(
         title = "Export configuration",
-        description = "Writes your hosts, tunnels, scripts and settings to a JSON file. Passwords, " +
-                "private keys and passphrases are not included - they stay sealed in this device's keystore.",
+        description = "Writes your hosts, tunnels, scripts and settings to a JSON file, without passwords " +
+                "or private keys. Hardware keys can't be backed up or moved, so make sure there's another way " +
+                "into those servers before you uninstall.",
         onClick = { launcher.launch("shellwave-config-${LocalDate.now()}.json") },
     )
     outcome?.let {
@@ -443,8 +444,8 @@ private fun ConfigImportRow(onImport: suspend (Uri) -> ConfigImportSummary) {
                     "Everything in the file is added alongside what you already have, so hosts and " +
                             "scripts you kept will appear twice if the file also holds them. Your " +
                             "app-wide settings, terminal profile and colour scheme are replaced by the " +
-                            "file's. Passwords and keys are not " +
-                            "in an export, so imported hosts need their secret entered again.",
+                            "file's. Passwords and keys are not in an export, so you'll need to enter " +
+                            "those again and replace any hardware keys.",
                 )
             },
             confirmButton = {

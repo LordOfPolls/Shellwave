@@ -18,6 +18,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
@@ -181,6 +182,18 @@ class ConfigImportTest {
     }
 
     @Test
+    fun confirmEachSignatureSurvivesTheRoundTripAndIsOffInAnOlderFile() {
+        val json = export(credentials = listOf(credential.copy(confirmEachSignature = true)))
+        val notes = mutableListOf<String>()
+
+        assertTrue(parseConfigImport(json).withoutImportedTrust(notes).credentials.single().confirmEachSignature)
+
+        val old = JSONObject(json)
+        old.getJSONArray("credentials").getJSONObject(0).remove("confirmEachSignature")
+        assertEquals(false, parseConfigImport(old.toString()).credentials.single().confirmEachSignature)
+    }
+
+    @Test
     fun aHardwareKeyComesBackWithoutItsAlias() {
         val hardware = credential.copy(type = "HARDWARE_KEY", keystoreAlias = "ssh_hw_abc", secretIv = null, secretCiphertext = null)
 
@@ -313,6 +326,20 @@ class ConfigImportTest {
         assertTrue(notes.isEmpty())
         assertNull(tileScriptToSet(current = 2, imported = 5, notes = notes))
         assertEquals(1, notes.size)
+    }
+
+    @Test
+    fun theCredentialNotesMatchWhatTheFileHeld() {
+        val password = credential
+        val hardware = credential.copy(type = "HARDWARE_KEY")
+
+        val hardwareOnly = credentialNotes(listOf(hardware, hardware)).single()
+        assertTrue(hardwareOnly, hardwareOnly.startsWith("2 hardware keys were lost. Replace them on the Keys screen"))
+        assertTrue("enter its secret" in credentialNotes(listOf(password)).single())
+        assertFalse("private key" in credentialNotes(listOf(password)).single())
+        assertTrue("only needs entering once" in credentialNotes(listOf(credential.copy(type = "PRIVATE_KEY"))).single())
+        assertEquals(2, credentialNotes(listOf(password, hardware)).size)
+        assertTrue(credentialNotes(listOf(credential.copy(type = "KEYBOARD_INTERACTIVE"))).isEmpty())
     }
 
     @Test

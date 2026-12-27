@@ -98,9 +98,21 @@ internal fun hardwareKeyLevel(alias: String): HardwareKeyLevel? {
     }
 }
 
+/** [read] is [hardwareKeyLevel]'s outcome: a null success means no such entry, a failure means the Keystore couldn't say. */
+internal fun isHardwareKeyMissing(alias: String?, read: Result<HardwareKeyLevel?>?): Boolean =
+    alias == null || (read != null && read.isSuccess && read.getOrNull() == null)
+
+internal fun unusableHardwareKeyMessage(label: String, alias: String, read: Result<HardwareKeyLevel?>): String =
+    if (isHardwareKeyMissing(alias, read)) {
+        "The hardware key \"$label\" was lost when Shellwave was removed or moved to another phone. Replace it on the Keys screen."
+    } else {
+        "Android's key storage couldn't be read, so the hardware key \"$label\" can't be used right now. Try again in a moment."
+    }
+
 internal fun keyProviderFor(authMethod: AuthMethod.HardwareKey): KeyProvider {
     val entry = keyStore().getEntry(authMethod.alias, null) as? KeyStore.PrivateKeyEntry
-        ?: error("The hardware key \"${authMethod.label}\" is missing from this phone's Keystore. Delete it and generate a new one.")
+        // getEntry is also null when the Keystore merely failed; hardwareKeyLevel throws then.
+        ?: error(unusableHardwareKeyMessage(authMethod.label, authMethod.alias, runCatching { hardwareKeyLevel(authMethod.alias) }))
     val publicKey = entry.certificate.publicKey
     return object : KeyProvider {
         override fun getPrivate(): PrivateKey = entry.privateKey

@@ -42,6 +42,16 @@ private class FakeHostDao(
 }
 
 private class FakeCredentialDao(private val credentials: MutableMap<Long, CredentialEntity>) : CredentialDao {
+    override suspend fun fillEmptyKey(
+        id: Long,
+        keystoreAlias: String,
+        secretIv: ByteArray,
+        secretCiphertext: ByteArray,
+        passphraseIv: ByteArray?,
+        passphraseCiphertext: ByteArray?,
+        certificate: String?,
+    ): Int = TODO()
+    override suspend fun replaceHardwareKey(id: Long, expectedAlias: String?, alias: String, publicKeyText: String): Int = TODO()
     var deleted: CredentialEntity? = null
         private set
 

@@ -6,19 +6,17 @@ import io.github.lordofpolls.shellwave.core.crypto.CredentialType
 import io.github.lordofpolls.shellwave.core.db.entities.CredentialEntity
 import io.github.lordofpolls.shellwave.ssh.HardwareKeyLevel
 import io.github.lordofpolls.shellwave.ssh.hardwareKeyLevel
+import io.github.lordofpolls.shellwave.ssh.isHardwareKeyMissing
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-/**
- * Keystore IPC, so read off the main thread; an alias is absent until read, and maps to `null` when
- * the entry is missing or the Keystore threw.
- */
+/** Keystore IPC, so read off the main thread; an alias is absent until read. See [isHardwareKeyMissing]. */
 @Composable
-internal fun rememberHardwareLevels(keys: List<CredentialEntity>): Map<String, HardwareKeyLevel?> {
+internal fun rememberHardwareLevels(keys: List<CredentialEntity>): Map<String, Result<HardwareKeyLevel?>> {
     val aliases = keys.filter { it.type == CredentialType.HARDWARE_KEY.name }.mapNotNull { it.keystoreAlias }
     return produceState(emptyMap(), aliases) {
         value = withContext(Dispatchers.IO) {
-            aliases.associateWith { runCatching { hardwareKeyLevel(it) }.getOrNull() }
+            aliases.associateWith { runCatching { hardwareKeyLevel(it) } }
         }
     }.value
 }
@@ -30,15 +28,16 @@ internal fun rememberHardwareLevels(keys: List<CredentialEntity>): Map<String, H
 internal fun keyDescription(
     key: CredentialEntity,
     forwarded: Boolean = false,
-    hardwareLevels: Map<String, HardwareKeyLevel?> = emptyMap(),
+    hardwareLevels: Map<String, Result<HardwareKeyLevel?>> = emptyMap(),
 ): String =
     listOfNotNull(
         if (key.type == CredentialType.HARDWARE_KEY.name) {
             val alias = key.keystoreAlias
-            when {
-                alias == null -> "ECDSA · Missing"
-                alias !in hardwareLevels -> "ECDSA"
-                else -> "ECDSA · ${hardwareLevels[alias]?.label ?: "Missing"}"
+            val read = alias?.let(hardwareLevels::get)
+            if (isHardwareKeyMissing(alias, read)) {
+                "ECDSA · Missing"
+            } else {
+                listOfNotNull("ECDSA", read?.getOrNull()?.label).joinToString(" · ")
             }
         } else {
             key.publicKeyText?.substringBefore(' ')

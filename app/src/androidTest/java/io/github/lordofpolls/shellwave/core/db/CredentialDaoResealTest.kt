@@ -29,6 +29,67 @@ class CredentialDaoResealTest {
     }
 
     @Test
+    fun aHardwareKeyIsOnlyReplacedWhileItStillNamesTheExpectedAlias() = runBlocking {
+        val dao = db.credentialDao()
+        val id = dao.insert(
+            CredentialEntity(
+                type = "HARDWARE_KEY",
+                label = "phone",
+                keystoreAlias = null,
+                secretIv = null,
+                secretCiphertext = null,
+                passphraseIv = null,
+                passphraseCiphertext = null,
+                publicKeyText = "old",
+                createdAt = 5L,
+                certificate = "cert",
+                confirmEachSignature = true,
+            ),
+        )
+        val before = dao.getById(id)!!
+
+        assertEquals(1, dao.replaceHardwareKey(id, null, "ssh_hw_new", "new"))
+        val replaced = before.copy(keystoreAlias = "ssh_hw_new", publicKeyText = "new", certificate = null)
+        assertEquals(replaced, dao.getById(id))
+
+        assertEquals(0, dao.replaceHardwareKey(id, null, "ssh_hw_other", "other"))
+        assertEquals(0, dao.replaceHardwareKey(id, "ssh_hw_gone", "ssh_hw_other", "other"))
+        assertEquals(replaced, dao.getById(id))
+    }
+
+    @Test
+    fun anImportedKeyIsFilledOnceAndKeepsWhatItHad() = runBlocking {
+        val dao = db.credentialDao()
+        val id = dao.insert(
+            CredentialEntity(
+                type = "PRIVATE_KEY",
+                label = "spare",
+                keystoreAlias = null,
+                secretIv = null,
+                secretCiphertext = null,
+                passphraseIv = null,
+                passphraseCiphertext = null,
+                publicKeyText = "key",
+                createdAt = 5L,
+                certificate = "cert",
+                confirmEachSignature = true,
+            ),
+        )
+        val before = dao.getById(id)!!
+
+        assertEquals(1, dao.fillEmptyKey(id, "vault_default", byteArrayOf(1), byteArrayOf(2), null, null, null))
+        val filled = dao.getById(id)!!
+        assertEquals(
+            before.copy(keystoreAlias = "vault_default", secretIv = filled.secretIv, secretCiphertext = filled.secretCiphertext),
+            filled,
+        )
+        assertArrayEquals(byteArrayOf(2), filled.secretCiphertext)
+
+        assertEquals(0, dao.fillEmptyKey(id, "vault_biometric_windowed", byteArrayOf(3), byteArrayOf(4), null, null, "other"))
+        assertEquals(filled, dao.getById(id))
+    }
+
+    @Test
     fun resealKeepsSettingsChangedSinceTheRowWasRead() = runBlocking {
         val dao = db.credentialDao()
         val id = dao.insert(

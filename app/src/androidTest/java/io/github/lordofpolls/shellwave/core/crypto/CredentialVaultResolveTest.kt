@@ -17,6 +17,16 @@ import org.junit.runner.RunWith
 
 /** In-memory stand-in for Room - CredentialVault.resolve never needs a real database, only a row. */
 private class FakeCredentialDao : CredentialDao {
+    override suspend fun fillEmptyKey(
+        id: Long,
+        keystoreAlias: String,
+        secretIv: ByteArray,
+        secretCiphertext: ByteArray,
+        passphraseIv: ByteArray?,
+        passphraseCiphertext: ByteArray?,
+        certificate: String?,
+    ): Int = TODO()
+    override suspend fun replaceHardwareKey(id: Long, expectedAlias: String?, alias: String, publicKeyText: String): Int = TODO()
     private val rows = mutableMapOf<Long, CredentialEntity>()
 
     override suspend fun getById(id: Long): CredentialEntity? = rows[id]

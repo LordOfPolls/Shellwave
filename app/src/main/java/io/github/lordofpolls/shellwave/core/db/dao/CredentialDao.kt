@@ -49,6 +49,33 @@ interface CredentialDao {
     @Query("UPDATE credentials SET confirmEachSignature = :on WHERE id = :id")
     suspend fun setConfirmEachSignature(id: Long, on: Boolean)
 
+    /** Only while the row still names [expectedAlias] (`IS`, so null matches). Returns the rows changed. */
+    @Query(
+        "UPDATE credentials SET keystoreAlias = :alias, publicKeyText = :publicKeyText, certificate = NULL " +
+            "WHERE id = :id AND keystoreAlias IS :expectedAlias",
+    )
+    suspend fun replaceHardwareKey(id: Long, expectedAlias: String?, alias: String, publicKeyText: String): Int
+
+    /**
+     * Gives a config-imported key its secret, keeping the label, confirmation switch and, unless
+     * [certificate] is given, certificate. Only while the row still has no secret; returns the rows changed.
+     */
+    @Query(
+        "UPDATE credentials SET keystoreAlias = :keystoreAlias, secretIv = :secretIv, " +
+            "secretCiphertext = :secretCiphertext, passphraseIv = :passphraseIv, " +
+            "passphraseCiphertext = :passphraseCiphertext, certificate = COALESCE(:certificate, certificate) " +
+            "WHERE id = :id AND type = 'PRIVATE_KEY' AND secretCiphertext IS NULL",
+    )
+    suspend fun fillEmptyKey(
+        id: Long,
+        keystoreAlias: String,
+        secretIv: ByteArray,
+        secretCiphertext: ByteArray,
+        passphraseIv: ByteArray?,
+        passphraseCiphertext: ByteArray?,
+        certificate: String?,
+    ): Int
+
     @Delete
     suspend fun delete(credential: CredentialEntity)
 

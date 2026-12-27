@@ -73,6 +73,7 @@ import androidx.fragment.app.FragmentActivity
 import io.github.lordofpolls.shellwave.core.crypto.BiometricAuthException
 import io.github.lordofpolls.shellwave.core.crypto.BiometricGate
 import io.github.lordofpolls.shellwave.core.crypto.isBiometricCancellation
+import io.github.lordofpolls.shellwave.core.crypto.CredentialType
 import io.github.lordofpolls.shellwave.core.crypto.CredentialVault
 import io.github.lordofpolls.shellwave.core.db.dao.CredentialDao
 import io.github.lordofpolls.shellwave.core.db.dao.HostDao
@@ -86,6 +87,7 @@ import io.github.lordofpolls.shellwave.ssh.HardwareKeyLevel
 import io.github.lordofpolls.shellwave.ssh.HardwareKeyResult
 import io.github.lordofpolls.shellwave.ssh.generateHardwareKey
 import io.github.lordofpolls.shellwave.ssh.generateKeyPair
+import io.github.lordofpolls.shellwave.ssh.isHardwareKeyMissing
 import io.github.lordofpolls.shellwave.ssh.parsePublicKeyLine
 import io.github.lordofpolls.shellwave.ssh.publicKeyLineOf
 import io.github.lordofpolls.shellwave.ssh.readKeyText
@@ -130,6 +132,8 @@ fun KeysScreen(
     var importing by rememberSaveable { mutableStateOf(false) }
     var renamingId by rememberSaveable { mutableStateOf<Long?>(null) }
     var deletingId by rememberSaveable { mutableStateOf<Long?>(null) }
+    var replacingId by rememberSaveable { mutableStateOf<Long?>(null) }
+    var replacingPublicKey by rememberSaveable { mutableStateOf<String?>(null) }
     var removingUnused by rememberSaveable { mutableStateOf(false) }
     var fallbackOpen by rememberSaveable { mutableStateOf(false) }
     var fallbackLabel by rememberSaveable { mutableStateOf<String?>(null) }
@@ -187,8 +191,17 @@ fun KeysScreen(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     items(keys, key = { it.id }) { key ->
+                        val alias = key.keystoreAlias
                         KeyCard(
                             key = key,
+                            missing = key.type == CredentialType.HARDWARE_KEY.name &&
+                                isHardwareKeyMissing(alias, alias?.let(hardwareLevels::get)),
+                            onReplace = {
+                                message = null
+                                replaceError = null
+                                replacingPublicKey = key.publicKeyText
+                                replacingId = key.id
+                            },
                             usage = keyUsageSummary(key.id, hosts),
                             hardwareLevels = hardwareLevels,
                             onCopy = {
@@ -324,6 +337,46 @@ fun KeysScreen(
             },
             importing = true,
         )
+    }
+
+    keys.firstOrNull { it.id == replacingId }?.let { key ->
+        // Told apart by the row itself, so a rotation mid-generation still ends on the new key.
+        if (key.publicKeyText == replacingPublicKey) {
+            ReplaceKeyDialog(
+                key = key,
+                usage = keyUsageSummary(key.id, hosts).takeIf { it != "Unused" },
+                credentialVault = credentialVault,
+                onDismiss = { replacingId = null },
+            )
+        } else {
+            AlertDialog(
+                onDismissRequest = { replacingId = null },
+                title = { Text("Install the new public key") },
+                text = {
+                    Column(
+                        modifier = Modifier.verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            "Add it to authorized_keys on each of your servers. Shellwave can't sign in with " +
+                                "this key to do that for you, so you'll need another way in, such as a password " +
+                                "or the server's console.",
+                        )
+                        Text(key.publicKeyText.orEmpty(), style = MaterialTheme.typography.bodySmall)
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = {
+                        scope.launch {
+                            key.publicKeyText?.let {
+                                clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("public key", it)))
+                            }
+                        }
+                    }) { Text("Copy") }
+                },
+                dismissButton = { TextButton(onClick = { replacingId = null }) { Text("Done") } },
+            )
+        }
     }
 
     keys.firstOrNull { it.id == renamingId }?.let { key ->
@@ -467,11 +520,77 @@ private suspend fun setConfirmEachSignature(
         .exceptionOrNull()?.let { "Couldn't change ${credentialLabel(key)}." }
 }
 
+/**
+ * Both outlive the dialog. A rotation mid-generation would otherwise restore it with Cancel enabled,
+ * hiding the new public key if tapped, and would drop the failure.
+ */
+private var replaceInFlight by mutableStateOf(false)
+private var replaceError by mutableStateOf<String?>(null)
+
+@Composable
+private fun ReplaceKeyDialog(
+    key: CredentialEntity,
+    usage: String?,
+    credentialVault: CredentialVault,
+    onDismiss: () -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    AlertDialog(
+        onDismissRequest = { if (!replaceInFlight) onDismiss() },
+        title = { Text("Replace ${credentialLabel(key)}?") },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    "Shellwave will make a new hardware key and use it for every host that used this one. " +
+                        "Your servers don't know the new key yet, so you'll need to install its public key on " +
+                        "each of them.",
+                )
+                usage?.let { Text(it) }
+                replaceError?.let {
+                    Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = !replaceInFlight,
+                onClick = {
+                    // The button isn't disabled until the next frame.
+                    if (replaceInFlight) return@TextButton
+                    replaceInFlight = true
+                    replaceError = null
+                    scope.launch {
+                        runCatching {
+                            withContext(NonCancellable) {
+                                when (val result = withContext(Dispatchers.Default) { generateHardwareKey(key.label) }) {
+                                    is HardwareKeyResult.Created -> {
+                                        val replaced = credentialVault.replaceHardwareKey(key.id, result.alias, result.publicKeyLine)
+                                        if (!replaced) replaceError = "This key is no longer missing, so nothing changed."
+                                    }
+                                    HardwareKeyResult.NotInHardware ->
+                                        replaceError = "This phone can't keep SSH keys in secure hardware, so this key can't be replaced."
+                                }
+                            }
+                        }.onFailure { replaceError = it.message ?: "Could not replace the key" }
+                        // Not inside the block: a scope cancelled before it starts would never run it.
+                    }.invokeOnCompletion { replaceInFlight = false }
+                },
+            ) { Text("Replace") }
+        },
+        dismissButton = { TextButton(enabled = !replaceInFlight, onClick = onDismiss) { Text("Cancel") } },
+    )
+}
+
 @Composable
 private fun KeyCard(
     key: CredentialEntity,
     usage: String,
-    hardwareLevels: Map<String, HardwareKeyLevel?>,
+    hardwareLevels: Map<String, Result<HardwareKeyLevel?>>,
+    missing: Boolean,
+    onReplace: () -> Unit,
     onCopy: () -> Unit,
     onShare: () -> Unit,
     onConfirmEachSignature: (Boolean) -> Unit,
@@ -509,6 +628,17 @@ private fun KeyCard(
             if (fingerprint != null) {
                 HorizontalDivider()
                 FingerprintBlock(fingerprint = fingerprint)
+            }
+            if (missing) {
+                Text(
+                    "Lost when Shellwave was removed or moved to another phone. It can't be recovered.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.error,
+                )
+                Button(
+                    onClick = onReplace,
+                    modifier = Modifier.semantics { contentDescription = "Replace $name" },
+                ) { Text("Replace") }
             }
             SettingsSwitch(
                 title = "Confirm each signature",

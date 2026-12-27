@@ -48,9 +48,19 @@ class SignatureGateTest {
     @Test
     fun approvedPromptReturnsNull() = runBlocking {
         val gate = SignatureGate()
-        val serving = launch(Dispatchers.Default) { gate.serve { true } }
+        val serving = launch(Dispatchers.Default) { gate.serve({ true }) }
         awaitScreen(gate)
         assertNull(confirmAsync(gate).await())
+        serving.cancelAndJoin()
+    }
+
+    @Test
+    fun withNoFingerprintItRefusesAsSuchWithoutPrompting() = runBlocking {
+        val gate = SignatureGate()
+        val serving = launch(Dispatchers.Default) { gate.serve(prompter = { error("prompted") }, canAsk = { false }) }
+        awaitScreen(gate)
+        assertEquals(SignRefusal.NO_FINGERPRINT, confirmAsync(gate).await())
+        assertTrue(needsUserAction(SignatureRefused(SignRefusal.NO_FINGERPRINT)))
         serving.cancelAndJoin()
     }
 

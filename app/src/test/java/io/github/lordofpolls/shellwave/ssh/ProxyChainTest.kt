@@ -36,6 +36,16 @@ private class ProxyChainFakeHostDao(private val hosts: Map<Long, HostEntity>) : 
 
 /** Never reached: [ProxyChainFakeCredentialVault] overrides [CredentialVault.resolve]. */
 private class ProxyChainFakeCredentialDao : CredentialDao {
+    override suspend fun fillEmptyKey(
+        id: Long,
+        keystoreAlias: String,
+        secretIv: ByteArray,
+        secretCiphertext: ByteArray,
+        passphraseIv: ByteArray?,
+        passphraseCiphertext: ByteArray?,
+        certificate: String?,
+    ): Int = TODO()
+    override suspend fun replaceHardwareKey(id: Long, expectedAlias: String?, alias: String, publicKeyText: String): Int = TODO()
     override suspend fun getById(id: Long): CredentialEntity? = TODO()
     override fun observeAll(): Flow<List<CredentialEntity>> = TODO()
     override suspend fun insert(credential: CredentialEntity): Long = TODO()

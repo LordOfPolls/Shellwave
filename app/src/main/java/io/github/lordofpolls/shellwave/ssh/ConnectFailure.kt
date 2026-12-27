@@ -49,6 +49,7 @@ internal fun describeConnectFailure(
     }
     return when (e.signRefusal()) {
         SignRefusal.NO_SCREEN -> "Signing in needs your fingerprint and Shellwave wasn't on screen to ask."
+        SignRefusal.NO_FINGERPRINT -> NO_FINGERPRINT_MESSAGE
         SignRefusal.DECLINED -> "You refused the signature."
         SignRefusal.TIMED_OUT -> "The fingerprint prompt timed out."
         SignRefusal.CANCELLED -> "The fingerprint prompt was cancelled."
@@ -129,9 +130,15 @@ internal fun classifyConnectFailure(e: Throwable, tunnelled: Boolean = false): F
         else -> FailureKind.OTHER
     }
 
+private const val NO_FINGERPRINT_MESSAGE =
+    "This key asks for your fingerprint before every signature, and none is set up. Add one in Android's " +
+        "settings, or turn off \"Confirm each signature\" on the Keys screen."
+
 /** Whether retrying would fail the same way until the user changes something or answers differently. */
 internal fun needsUserAction(e: Throwable): Boolean {
-    e.signRefusal()?.let { return it == SignRefusal.DECLINED || it == SignRefusal.TIMED_OUT }
+    e.signRefusal()?.let {
+        return it == SignRefusal.NO_FINGERPRINT || it == SignRefusal.DECLINED || it == SignRefusal.TIMED_OUT
+    }
     if (e.negotiationFailure() != null) return true
     val causes = generateSequence(e) { it.cause }.take(10).toList()
     if (causes.any { (it as? SSHException)?.disconnectReason == DisconnectReason.HOST_KEY_NOT_VERIFIABLE }) return true
@@ -153,6 +160,7 @@ internal fun needsUserAction(e: Throwable): Boolean {
 internal fun stopReason(e: Throwable, promptCancelled: Boolean): String =
     when {
         promptCancelled -> "You cancelled the sign-in prompt."
+        e.signRefusal() == SignRefusal.NO_FINGERPRINT -> NO_FINGERPRINT_MESSAGE
         e.signRefusal() == SignRefusal.DECLINED -> "You refused the signature."
         e.signRefusal() == SignRefusal.TIMED_OUT -> "The fingerprint prompt timed out."
         generateSequence(e) { it.cause }.take(10).any {

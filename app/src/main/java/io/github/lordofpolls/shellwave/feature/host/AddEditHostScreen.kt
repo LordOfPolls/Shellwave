@@ -93,6 +93,7 @@ import io.github.lordofpolls.shellwave.ssh.KeyEnrolment
 import io.github.lordofpolls.shellwave.ssh.ScriptRunner
 import io.github.lordofpolls.shellwave.ssh.SessionManager
 import io.github.lordofpolls.shellwave.ssh.detectMacAddress
+import io.github.lordofpolls.shellwave.ssh.isHardwareKeyMissing
 import io.github.lordofpolls.shellwave.ssh.generateKeyPair
 import io.github.lordofpolls.shellwave.ssh.loadKeysWithCertificate
 import io.github.lordofpolls.shellwave.ssh.parsesAsCertificate
@@ -554,6 +555,7 @@ fun AddEditHostScreen(
                                         requireBiometric,
                                         activity,
                                         importedCertificate,
+                                        preferredId = existing?.credentialId,
                                     )
 
                                 AuthKind.GENERATE_KEY -> {
@@ -825,10 +827,23 @@ fun AddEditHostScreen(
                 )
 
                 SettingsSectionHeader("Authentication")
-                if (!storedSecretPresent) {
-                    Text(
+                val hardwareLogin = storedKeys.firstOrNull {
+                    it.id == existing?.credentialId && it.type == CredentialType.HARDWARE_KEY.name
+                }
+                val authNotice = when {
+                    hardwareLogin != null -> {
+                        val alias = hardwareLogin.keystoreAlias
+                        "This host's hardware key was lost when Shellwave was removed or moved to another phone. Replace it on the Keys screen, or pick another login here."
+                            .takeIf { isHardwareKeyMissing(alias, alias?.let(hardwareLevels::get)) }
+                    }
+                    !storedSecretPresent ->
                         "This host came from an imported configuration, which carries no secrets. Enter " +
-                                "its password or key below before connecting.",
+                                "its password or key below before connecting."
+                    else -> null
+                }
+                authNotice?.let {
+                    Text(
+                        it,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -1319,7 +1334,7 @@ internal fun hostKeyLabel(hostLabel: String?): String? =
     hostLabel?.takeIf { it.isNotBlank() }?.let { "$it key" }
 
 @Composable
-private fun KeyChoice(key: CredentialEntity, hardwareLevels: Map<String, HardwareKeyLevel?>, forwarded: Boolean = false) {
+private fun KeyChoice(key: CredentialEntity, hardwareLevels: Map<String, Result<HardwareKeyLevel?>>, forwarded: Boolean = false) {
     Column(modifier = Modifier.padding(start = 8.dp)) {
         Text(credentialLabel(key), style = MaterialTheme.typography.titleSmall)
         Text(

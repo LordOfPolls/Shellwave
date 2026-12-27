@@ -17,7 +17,7 @@ import javax.inject.Singleton
 
 private const val SIGN_CONFIRM_TIMEOUT_MS = 60_000L
 
-enum class SignRefusal { NO_SCREEN, DECLINED, TIMED_OUT, CANCELLED }
+enum class SignRefusal { NO_SCREEN, NO_FINGERPRINT, DECLINED, TIMED_OUT, CANCELLED }
 
 /** An [IOException] because sshj's `putSig` only turns that into a clean `UserAuthException`; anything else kills the transport reader thread. */
 class SignatureRefused(val reason: SignRefusal) : IOException("Signature refused: $reason")
@@ -51,11 +51,16 @@ class SignatureGate internal constructor(private val timeoutMs: Long) {
     private val inbox = Channel<Request>(Channel.UNLIMITED)
     private val pending = ConcurrentHashMap.newKeySet<Request>()
 
-    suspend fun serve(prompter: suspend (SignPrompt) -> Boolean) {
+    suspend fun serve(prompter: suspend (SignPrompt) -> Boolean, canAsk: () -> Boolean = { true }) {
         screens.incrementAndGet()
         try {
             for (request in inbox) {
                 if (request.result.isCompleted) continue
+                // The prompt would only fail, and read as the user refusing.
+                if (!canAsk()) {
+                    request.result.complete(SignRefusal.NO_FINGERPRINT)
+                    continue
+                }
                 coroutineScope {
                     val prompting = launch {
                         val approved = prompter(request.prompt)

@@ -10,8 +10,13 @@ import io.github.lordofpolls.shellwave.ssh.KeyboardInteractiveGate
 import io.github.lordofpolls.shellwave.ssh.SignApproval
 import io.github.lordofpolls.shellwave.ssh.SignatureGate
 import io.github.lordofpolls.shellwave.ssh.deleteHardwareKey
+import io.github.lordofpolls.shellwave.ssh.hardwareKeyLevel
+import io.github.lordofpolls.shellwave.ssh.isHardwareKeyMissing
+import io.github.lordofpolls.shellwave.ssh.opensshPublicKeyLine
+import io.github.lordofpolls.shellwave.ssh.parsePublicKeyLine
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -26,6 +31,44 @@ private fun CredentialEntity.hasSealedSecret(): Boolean =
         CredentialType.HARDWARE_KEY -> keystoreAlias != null
         CredentialType.PASSWORD, CredentialType.PRIVATE_KEY -> keystoreAlias != null && secretIv != null && secretCiphertext != null
     }
+
+/**
+ * Puts a re-entered key back into every config-imported row still waiting for it, so the hosts
+ * pointing at those work again. Returns the id to use, or null if no row was filled.
+ */
+internal suspend fun fillRestoredKeys(
+    dao: CredentialDao,
+    publicKeyText: String,
+    alias: String,
+    key: SealedBox,
+    passphrase: SealedBox?,
+    certificate: String?,
+    preferredId: Long?,
+): Long? {
+    val wanted = keyIdentity(publicKeyText) ?: return null
+    val filled =
+        dao.observeAll().first()
+            .filter {
+                it.type == CredentialType.PRIVATE_KEY.name && !it.hasSealedSecret() &&
+                    keyIdentity(it.publicKeyText) == wanted
+            }
+            .filter {
+                dao.fillEmptyKey(
+                    it.id, alias, key.iv, key.ciphertext, passphrase?.iv, passphrase?.ciphertext, certificate,
+                ) > 0
+            }
+    return (filled.firstOrNull { it.id == preferredId } ?: filled.maxWithOrNull(compareBy({ it.createdAt }, { it.id })))?.id
+}
+
+/** Storing a key a second time must not quietly drop the fingerprint check the user put on it. */
+internal suspend fun alreadyConfirms(dao: CredentialDao, publicKeyText: String): Boolean {
+    val wanted = keyIdentity(publicKeyText) ?: return false
+    return dao.observeAll().first().any { it.confirmEachSignature && keyIdentity(it.publicKeyText) == wanted }
+}
+
+/** Type and blob, without the comment. */
+private fun keyIdentity(publicKeyLine: String?): String? =
+    publicKeyLine?.let(::parsePublicKeyLine)?.let { opensshPublicKeyLine(it, "") }
 
 /**
  * The one place that turns a CredentialEntity row into a live [AuthMethod] and back, so host and
@@ -110,10 +153,14 @@ constructor(
         requireBiometric: Boolean,
         activity: FragmentActivity?,
         certificate: String? = null,
+        /** The credential of the host being edited, returned if it is one of the rows filled in. */
+        preferredId: Long? = null,
     ): Long {
         val alias = aliasFor(requireBiometric)
         val sealedKey = encrypt(alias, privateKeyPem, activity)
         val sealedPassphrase = passphrase?.let { encrypt(alias, it, activity) }
+        fillRestoredKeys(credentialDao, publicKeyText, alias, sealedKey, sealedPassphrase, certificate, preferredId)
+            ?.let { return it }
         return credentialDao.insert(
             CredentialEntity(
                 type = CredentialType.PRIVATE_KEY.name,
@@ -126,6 +173,7 @@ constructor(
                 publicKeyText = publicKeyText,
                 createdAt = System.currentTimeMillis(),
                 certificate = certificate,
+                confirmEachSignature = alreadyConfirms(credentialDao, publicKeyText),
             ),
         )
     }
@@ -151,6 +199,22 @@ constructor(
             deleteHardwareKey(alias)
             throw e
         }
+
+    /** Keeps the row, so hosts need no change. False, and [alias] is deleted, unless the key is still missing. */
+    suspend fun replaceHardwareKey(credentialId: Long, alias: String, publicKeyText: String): Boolean {
+        var written = false
+        try {
+            val row = credentialDao.getById(credentialId) ?: return false
+            val old = row.keystoreAlias
+            val read = old?.let { withContext(Dispatchers.IO) { runCatching { hardwareKeyLevel(it) } } }
+            if (row.type == CredentialType.HARDWARE_KEY.name && isHardwareKeyMissing(old, read)) {
+                written = credentialDao.replaceHardwareKey(credentialId, old, alias, publicKeyText) > 0
+            }
+        } finally {
+            if (!written) runCatching { deleteHardwareKey(alias) }
+        }
+        return written
+    }
 
     /** No secret to seal - the server prompts live at connect time via [KeyboardInteractiveGate]. */
     suspend fun storeKeyboardInteractive(label: String?): Long =
@@ -194,8 +258,8 @@ constructor(
         if (!credential.hasSealedSecret()) {
             if (credential.type == CredentialType.HARDWARE_KEY.name) {
                 error(
-                    "The hardware key \"${credentialLabel(credential)}\" was tied to another phone's hardware and can't be moved. " +
-                            "Delete it and generate a new one.",
+                    "The hardware key \"${credentialLabel(credential)}\" was lost when Shellwave was removed or moved " +
+                            "to another phone. Replace it on the Keys screen.",
                 )
             }
             error(

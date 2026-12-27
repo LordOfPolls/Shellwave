@@ -104,7 +104,7 @@ class HardwareKeyTest {
             keyProviderFor(AuthMethod.HardwareKey("ssh_hw_gone", "laptop key"))
         }
         assertTrue(thrown.message, thrown.message!!.contains("\"laptop key\""))
-        assertTrue(thrown.message, thrown.message!!.contains("generate a new one"))
+        assertTrue(thrown.message, thrown.message!!.contains("Replace it on the Keys screen"))
     }
 
     @Test

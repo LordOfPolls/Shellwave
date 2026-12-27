@@ -205,6 +205,7 @@ private fun JSONObject.toCredential(): CredentialEntity =
         passphraseCiphertext = null,
         publicKeyText = stringOrNull("publicKeyText"),
         createdAt = getLong("createdAt"),
+        confirmEachSignature = optBoolean("confirmEachSignature"),
     )
 
 private fun JSONObject.toPortForward(): PortForwardEntity =
@@ -359,11 +360,7 @@ constructor(
             parsed.keyBarLayouts.associate { it.id to db.keyBarLayoutDao().insert(it.copy(id = 0)) }
         val credentialIds =
             parsed.credentials.associate { it.id to db.credentialDao().insert(it.copy(id = 0)) }
-        if (parsed.credentials.any { it.type != CredentialType.KEYBOARD_INTERACTIVE.name }) {
-            notes +=
-                "Passwords and keys were not in the file, so those credentials came across empty. " +
-                    "Open each host and enter its secret again before connecting."
-        }
+        notes += credentialNotes(parsed.credentials)
 
         val hostIds = mutableMapOf<Long, Long>()
         parsed.hosts.forEach { host ->
@@ -470,6 +467,27 @@ constructor(
                     "off - turn it on yourself, then copy the new token into whatever calls it."
         }
     }
+}
+
+internal fun credentialNotes(credentials: List<CredentialEntity>): List<String> {
+    val types = credentials.map { CredentialType.valueOf(it.type) }
+    val hardware = types.count { it == CredentialType.HARDWARE_KEY }
+    return listOfNotNull(
+        (
+            "Passwords and keys were not in the file, so those credentials came across empty. " +
+                "Open each host and enter its secret again before connecting." +
+                if (CredentialType.PRIVATE_KEY in types) {
+                    " A private key only needs entering once, which restores it for every host that used it."
+                } else {
+                    ""
+                }
+            ).takeIf { CredentialType.PASSWORD in types || CredentialType.PRIVATE_KEY in types },
+        when (hardware) {
+            0 -> null
+            1 -> "1 hardware key was lost. Replace it on the Keys screen, then install the new public key on your servers."
+            else -> "$hardware hardware keys were lost. Replace them on the Keys screen, then install the new public keys on your servers."
+        },
+    )
 }
 
 /** A file from elsewhere doesn't get to open ports or arm scripts; the user turns those on here. */

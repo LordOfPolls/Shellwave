@@ -89,6 +89,7 @@ fun buildConfigExport(
                 "type" to credential.type,
                 "label" to credential.label,
                 "publicKeyText" to credential.publicKeyText,
+                "confirmEachSignature" to credential.confirmEachSignature,
                 "createdAt" to credential.createdAt,
             )
         },

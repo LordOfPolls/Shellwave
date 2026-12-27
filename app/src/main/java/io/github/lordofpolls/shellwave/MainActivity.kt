@@ -1,5 +1,7 @@
 package io.github.lordofpolls.shellwave
 
+import androidx.biometric.BiometricManager
+import androidx.biometric.BiometricManager.Authenticators.BIOMETRIC_STRONG
 import android.view.WindowManager
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.TextButton
@@ -344,6 +346,12 @@ class MainActivity : FragmentActivity() {
     private val runScriptRequested = mutableStateOf(-1L)
     private val openHostRequested = mutableStateOf(-1L)
 
+    private fun hasFingerprintToAsk(): Boolean {
+        val available = BiometricManager.from(this).canAuthenticate(BIOMETRIC_STRONG)
+        return available != BiometricManager.BIOMETRIC_ERROR_NONE_ENROLLED &&
+            available != BiometricManager.BIOMETRIC_ERROR_NO_HARDWARE
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         scriptRunController.attach(this)
@@ -359,7 +367,7 @@ class MainActivity : FragmentActivity() {
 
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
-                signatureGate.serve { p ->
+                signatureGate.serve(canAsk = ::hasFingerprintToAsk, prompter = { p ->
                     runCatching {
                         biometricGate.authenticate(
                             this@MainActivity,
@@ -369,7 +377,7 @@ class MainActivity : FragmentActivity() {
                             negativeLabel = p.negativeLabel,
                         )
                     }.isSuccess
-                }
+                })
             }
         }
 
