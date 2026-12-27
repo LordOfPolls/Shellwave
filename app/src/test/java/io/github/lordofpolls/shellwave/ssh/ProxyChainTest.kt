@@ -46,6 +46,7 @@ private class ProxyChainFakeCredentialDao : CredentialDao {
         certificate: String?,
     ): Int = TODO()
     override suspend fun replaceHardwareKey(id: Long, expectedAlias: String?, alias: String, publicKeyText: String): Int = TODO()
+    override suspend fun replaceEmptyKey(id: Long, expectedPublicKeyText: String?, keystoreAlias: String, secretIv: ByteArray, secretCiphertext: ByteArray, publicKeyText: String): Int = TODO()
     override suspend fun getById(id: Long): CredentialEntity? = TODO()
     override fun observeAll(): Flow<List<CredentialEntity>> = TODO()
     override suspend fun insert(credential: CredentialEntity): Long = TODO()

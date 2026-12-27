@@ -522,15 +522,12 @@ internal fun credentialNotes(credentials: List<CredentialEntity>): List<String> 
     val types = credentials.map { CredentialType.valueOf(it.type) }
     val hardware = types.count { it == CredentialType.HARDWARE_KEY }
     return listOfNotNull(
-        (
-            "Passwords and keys were not in the file, so those credentials came across empty. " +
-                "Open each host and enter its secret again before connecting." +
-                if (CredentialType.PRIVATE_KEY in types) {
-                    " A private key only needs entering once, which restores it for every host that used it."
-                } else {
-                    ""
-                }
-            ).takeIf { CredentialType.PASSWORD in types || CredentialType.PRIVATE_KEY in types },
+        "Passwords were not in the file. Open each host marked Needs password and enter it."
+            .takeIf { CredentialType.PASSWORD in types },
+        ("Private keys were not in the file. Import or replace them on the Keys screen. " +
+            "Importing one once restores every host that used it. " +
+            "If you replace one, install its new public key on your servers.")
+            .takeIf { CredentialType.PRIVATE_KEY in types },
         when (hardware) {
             0 -> null
             1 -> "1 hardware key was lost. Replace it on the Keys screen, then install the new public key on your servers."

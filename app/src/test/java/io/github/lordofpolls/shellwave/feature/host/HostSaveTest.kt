@@ -65,6 +65,7 @@ private class CredentialRows(val rows: MutableMap<Long, CredentialEntity>) : Cre
         certificate: String?,
     ): Int = TODO()
     override suspend fun replaceHardwareKey(id: Long, expectedAlias: String?, alias: String, publicKeyText: String): Int = TODO()
+    override suspend fun replaceEmptyKey(id: Long, expectedPublicKeyText: String?, keystoreAlias: String, secretIv: ByteArray, secretCiphertext: ByteArray, publicKeyText: String): Int = TODO()
     override suspend fun getById(id: Long) = rows[id]
     override fun observeAll(): Flow<List<CredentialEntity>> = TODO()
     override suspend fun insert(credential: CredentialEntity): Long = TODO()

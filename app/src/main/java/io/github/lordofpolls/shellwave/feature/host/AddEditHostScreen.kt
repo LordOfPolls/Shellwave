@@ -166,6 +166,9 @@ fun AddEditHostScreen(
     onDone: () -> Unit,
     modifier: Modifier = Modifier,
     prefill: QuickConnectTarget? = null,
+    /** The app wants to be elsewhere. Answered at once, or after the discard prompt. */
+    leaveRequested: Boolean = false,
+    onLeaveAnswered: (leave: Boolean) -> Unit = {},
 ) {
     val activity = LocalActivity.current as FragmentActivity
     val scope = rememberCoroutineScope()
@@ -666,7 +669,7 @@ fun AddEditHostScreen(
     // expanded state and scroll position for the way back.
     val formStateHolder = rememberSaveableStateHolder()
     val editor = overrideEditor
-    if (editor != null) {
+    if (editor != null && !leaveRequested) {
         val appScheme by remember { colorSchemeDao.observeDefault() }.collectAsState(initial = null)
         BackHandler { overrideEditor = null }
         Column(modifier = modifier.fillMaxSize()) {
@@ -722,15 +725,27 @@ fun AddEditHostScreen(
         if (hasUnsavedChanges()) confirmDiscard = true else onDone()
     }
     BackHandler { leave() }
+    LaunchedEffect(leaveRequested) {
+        // A prompt restored by a rotation still answers, and the form isn't filled in yet to be judged.
+        if (!leaveRequested || confirmDiscard) return@LaunchedEffect
+        if (hasUnsavedChanges()) confirmDiscard = true else onLeaveAnswered(true)
+    }
+    fun keepEditing() {
+        confirmDiscard = false
+        if (leaveRequested) onLeaveAnswered(false)
+    }
     if (confirmDiscard) {
         AlertDialog(
-            onDismissRequest = { confirmDiscard = false },
+            onDismissRequest = ::keepEditing,
             title = { Text("Discard changes?") },
             text = { Text("Your changes to this host haven't been saved.") },
             confirmButton = {
-                TextButton(onClick = { confirmDiscard = false; onDone() }) { Text("Discard") }
+                TextButton(onClick = {
+                    confirmDiscard = false
+                    if (leaveRequested) onLeaveAnswered(true) else onDone()
+                }) { Text("Discard") }
             },
-            dismissButton = { TextButton(onClick = { confirmDiscard = false }) { Text("Keep editing") } },
+            dismissButton = { TextButton(onClick = ::keepEditing) { Text("Keep editing") } },
         )
     }
 
@@ -836,10 +851,13 @@ fun AddEditHostScreen(
                         "This host's hardware key was lost when Shellwave was removed or moved to another phone. Replace it on the Keys screen, or pick another login here."
                             .takeIf { isHardwareKeyMissing(alias, alias?.let(hardwareLevels::get)) }
                     }
-                    !storedSecretPresent ->
-                        "This host came from an imported configuration, which carries no secrets. Enter " +
-                                "its password or key below before connecting."
-                    else -> null
+                    storedSecretPresent -> null
+                    originalAuthKind == AuthKind.IMPORT_KEY ->
+                        "This host's private key isn't on this phone. Config exports don't include it. " +
+                                "Import it below, or replace it on the Keys screen."
+                    else ->
+                        "This host's password isn't on this phone. Config exports don't include it. " +
+                                "Enter it below before connecting."
                 }
                 authNotice?.let {
                     Text(

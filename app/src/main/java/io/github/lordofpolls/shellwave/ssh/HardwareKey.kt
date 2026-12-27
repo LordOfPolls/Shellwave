@@ -102,9 +102,12 @@ internal fun hardwareKeyLevel(alias: String): HardwareKeyLevel? {
 internal fun isHardwareKeyMissing(alias: String?, read: Result<HardwareKeyLevel?>?): Boolean =
     alias == null || (read != null && read.isSuccess && read.getOrNull() == null)
 
+internal fun lostHardwareKeyMessage(label: String): String =
+    "The hardware key \"$label\" was lost when Shellwave was removed or moved to another phone. Replace it on the Keys screen."
+
 internal fun unusableHardwareKeyMessage(label: String, alias: String, read: Result<HardwareKeyLevel?>): String =
     if (isHardwareKeyMissing(alias, read)) {
-        "The hardware key \"$label\" was lost when Shellwave was removed or moved to another phone. Replace it on the Keys screen."
+        lostHardwareKeyMessage(label)
     } else {
         "Android's key storage couldn't be read, so the hardware key \"$label\" can't be used right now. Try again in a moment."
     }

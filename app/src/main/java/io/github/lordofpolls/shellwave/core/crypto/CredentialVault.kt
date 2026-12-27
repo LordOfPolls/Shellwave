@@ -6,12 +6,15 @@ import io.github.lordofpolls.shellwave.core.db.dao.CredentialDao
 import io.github.lordofpolls.shellwave.core.db.entities.CredentialEntity
 import io.github.lordofpolls.shellwave.core.db.entities.credentialLabel
 import io.github.lordofpolls.shellwave.ssh.AuthMethod
+import io.github.lordofpolls.shellwave.ssh.GeneratedKey
+import io.github.lordofpolls.shellwave.ssh.HardwareKeyLevel
 import io.github.lordofpolls.shellwave.ssh.KeyboardInteractiveGate
 import io.github.lordofpolls.shellwave.ssh.SignApproval
 import io.github.lordofpolls.shellwave.ssh.SignatureGate
 import io.github.lordofpolls.shellwave.ssh.deleteHardwareKey
 import io.github.lordofpolls.shellwave.ssh.hardwareKeyLevel
 import io.github.lordofpolls.shellwave.ssh.isHardwareKeyMissing
+import io.github.lordofpolls.shellwave.ssh.lostHardwareKeyMessage
 import io.github.lordofpolls.shellwave.ssh.opensshPublicKeyLine
 import io.github.lordofpolls.shellwave.ssh.parsePublicKeyLine
 import kotlinx.coroutines.CancellationException
@@ -31,6 +34,46 @@ private fun CredentialEntity.hasSealedSecret(): Boolean =
         CredentialType.HARDWARE_KEY -> keystoreAlias != null
         CredentialType.PASSWORD, CredentialType.PRIVATE_KEY -> keystoreAlias != null && secretIv != null && secretCiphertext != null
     }
+
+/**
+ * A login the user still has to supply. [hardwareRead] is as in [isHardwareKeyMissing], so a Keystore
+ * that couldn't say never counts.
+ */
+internal fun CredentialEntity.isEmptyLogin(hardwareRead: Result<HardwareKeyLevel?>? = null): Boolean =
+    if (type == CredentialType.HARDWARE_KEY.name) {
+        isHardwareKeyMissing(keystoreAlias, hardwareRead)
+    } else {
+        !hasSealedSecret()
+    }
+
+/** Keystore IPC, so off the main thread. Null when there is nothing to read. */
+private suspend fun CredentialEntity.readHardwareKey(): Result<HardwareKeyLevel?>? =
+    keystoreAlias?.takeIf { type == CredentialType.HARDWARE_KEY.name }
+        ?.let { withContext(Dispatchers.IO) { runCatching { hardwareKeyLevel(it) } } }
+
+/** An [IllegalStateException] so that whatever only shows [message] needs to know nothing more. */
+class MissingSecretException(
+    val credentialId: Long,
+    val type: CredentialType,
+    val label: String,
+    /** A password's [label] is often only a row number, so whoever knows the host names it. */
+    val hostName: String? = null,
+) :
+    IllegalStateException(
+        when (type) {
+            CredentialType.HARDWARE_KEY -> lostHardwareKeyMessage(label)
+            CredentialType.PRIVATE_KEY ->
+                "The private key \"$label\" isn't on this phone. Import it or replace it on the Keys screen."
+            else -> if (hostName != null) {
+                "The password for $hostName isn't on this phone. Edit that host and enter it."
+            } else {
+                "A saved password this connection needs isn't on this phone. Edit the host and enter it."
+            }
+        },
+    )
+
+class DifferentKeyException(label: String) :
+    IllegalStateException("That's a different key. Its fingerprint doesn't match \"$label\".")
 
 /**
  * Puts a re-entered key back into every config-imported row still waiting for it, so the hosts
@@ -205,15 +248,48 @@ constructor(
         var written = false
         try {
             val row = credentialDao.getById(credentialId) ?: return false
-            val old = row.keystoreAlias
-            val read = old?.let { withContext(Dispatchers.IO) { runCatching { hardwareKeyLevel(it) } } }
-            if (row.type == CredentialType.HARDWARE_KEY.name && isHardwareKeyMissing(old, read)) {
-                written = credentialDao.replaceHardwareKey(credentialId, old, alias, publicKeyText) > 0
+            if (row.type == CredentialType.HARDWARE_KEY.name && row.isEmptyLogin(row.readHardwareKey())) {
+                written = credentialDao.replaceHardwareKey(credentialId, row.keystoreAlias, alias, publicKeyText) > 0
             }
         } finally {
             if (!written) runCatching { deleteHardwareKey(alias) }
         }
         return written
+    }
+
+    /** Fills the empty key [credentialId], and any twin of it, by [fillRestoredKeys]. Never adds a row. */
+    suspend fun restorePrivateKey(
+        credentialId: Long,
+        privateKeyPem: String,
+        passphrase: String?,
+        publicKeyText: String,
+        requireBiometric: Boolean,
+        activity: FragmentActivity?,
+    ) {
+        val row = credentialDao.getById(credentialId) ?: error("This key has been deleted.")
+        // Before sealing, so another key never raises a biometric prompt.
+        val wanted = keyIdentity(row.publicKeyText)
+        if (wanted == null || wanted != keyIdentity(publicKeyText)) throw DifferentKeyException(credentialLabel(row))
+        val alias = aliasFor(requireBiometric)
+        val sealedKey = encrypt(alias, privateKeyPem, activity)
+        val sealedPassphrase = passphrase?.let { encrypt(alias, it, activity) }
+        fillRestoredKeys(credentialDao, publicKeyText, alias, sealedKey, sealedPassphrase, null, credentialId)
+            ?: error("This key is no longer missing, so nothing changed.")
+    }
+
+    /** Keeps the row, so hosts need no change. False unless it is still empty and still the key that was judged. */
+    suspend fun replacePrivateKey(
+        credentialId: Long,
+        oldPublicKeyText: String?,
+        key: GeneratedKey,
+        requireBiometric: Boolean,
+        activity: FragmentActivity?,
+    ): Boolean {
+        val alias = aliasFor(requireBiometric)
+        val sealed = encrypt(alias, key.privateKeyPem, activity)
+        return credentialDao.replaceEmptyKey(
+            credentialId, oldPublicKeyText, alias, sealed.iv, sealed.ciphertext, key.publicKeyLine,
+        ) > 0
     }
 
     /** No secret to seal - the server prompts live at connect time via [KeyboardInteractiveGate]. */
@@ -255,17 +331,8 @@ constructor(
         val credential = credentialDao.getById(credentialId) ?: error("No credential $credentialId")
         // Before the `!!`s below, which a secret-less imported row would otherwise turn into a bare
         // NPE at connect time.
-        if (!credential.hasSealedSecret()) {
-            if (credential.type == CredentialType.HARDWARE_KEY.name) {
-                error(
-                    "The hardware key \"${credentialLabel(credential)}\" was lost when Shellwave was removed or moved " +
-                            "to another phone. Replace it on the Keys screen.",
-                )
-            }
-            error(
-                "This credential has no stored secret - it came from an imported configuration. " +
-                        "Edit the host and enter its password or key again.",
-            )
+        if (credential.isEmptyLogin(credential.readHardwareKey())) {
+            throw MissingSecretException(credential.id, CredentialType.valueOf(credential.type), credentialLabel(credential))
         }
         return when (CredentialType.valueOf(credential.type)) {
             CredentialType.PASSWORD -> {

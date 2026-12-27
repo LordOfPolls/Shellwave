@@ -52,6 +52,7 @@ private class FakeCredentialDao(private val credentials: MutableMap<Long, Creden
         certificate: String?,
     ): Int = TODO()
     override suspend fun replaceHardwareKey(id: Long, expectedAlias: String?, alias: String, publicKeyText: String): Int = TODO()
+    override suspend fun replaceEmptyKey(id: Long, expectedPublicKeyText: String?, keystoreAlias: String, secretIv: ByteArray, secretCiphertext: ByteArray, publicKeyText: String): Int = TODO()
     var deleted: CredentialEntity? = null
         private set
 

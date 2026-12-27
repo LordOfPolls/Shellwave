@@ -9,6 +9,11 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
 import io.github.lordofpolls.shellwave.ssh.AuthMethod
+import io.github.lordofpolls.shellwave.ssh.deleteHardwareKey
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import java.security.KeyPairGenerator
+import java.security.spec.ECGenParameterSpec
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
@@ -27,6 +32,7 @@ private class FakeCredentialDao : CredentialDao {
         certificate: String?,
     ): Int = TODO()
     override suspend fun replaceHardwareKey(id: Long, expectedAlias: String?, alias: String, publicKeyText: String): Int = TODO()
+    override suspend fun replaceEmptyKey(id: Long, expectedPublicKeyText: String?, keystoreAlias: String, secretIv: ByteArray, secretCiphertext: ByteArray, publicKeyText: String): Int = TODO()
     private val rows = mutableMapOf<Long, CredentialEntity>()
 
     override suspend fun getById(id: Long): CredentialEntity? = rows[id]
@@ -140,12 +146,22 @@ class CredentialVaultResolveTest {
     @Test
     fun resolve_hardwareKey_returnsItsAliasWithoutAnActivity() {
         val dao = FakeCredentialDao()
-        val id = runBlocking { dao.insert(hardwareKeyRow("ssh_hw_abc")) }
+        val alias = "ssh_hw_test_${System.nanoTime()}"
+        KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_EC, "AndroidKeyStore").apply {
+            initialize(
+                KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_SIGN)
+                    .setAlgorithmParameterSpec(ECGenParameterSpec("secp256r1"))
+                    .setDigests(KeyProperties.DIGEST_SHA256)
+                    .build(),
+            )
+        }.generateKeyPair()
+        val id = runBlocking { dao.insert(hardwareKeyRow(alias)) }
         val vault = CredentialVault(VaultCrypto(), dao, BiometricGate(), KeyboardInteractiveGate(), SignatureGate())
 
         val auth = runBlocking { vault.resolve(id, activity = null) }
 
-        assertEquals(AuthMethod.HardwareKey("ssh_hw_abc", "phone key"), auth)
+        assertEquals(AuthMethod.HardwareKey(alias, "phone key"), auth)
+        deleteHardwareKey(alias)
     }
 
     @Test
@@ -158,6 +174,6 @@ class CredentialVaultResolveTest {
             runBlocking { vault.resolve(id, activity = null) }
         }
 
-        assertTrue(thrown.message, thrown.message!!.contains("another phone's hardware"))
+        assertTrue(thrown.message, thrown.message!!.contains("moved to another phone"))
     }
 }

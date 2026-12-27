@@ -47,6 +47,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -67,6 +68,12 @@ import io.github.lordofpolls.shellwave.core.billing.SupporterBilling
 import io.github.lordofpolls.shellwave.core.billing.SupporterState
 import io.github.lordofpolls.shellwave.core.crypto.BiometricGate
 import io.github.lordofpolls.shellwave.core.crypto.CredentialVault
+import io.github.lordofpolls.shellwave.core.crypto.MissingSecretException
+import io.github.lordofpolls.shellwave.feature.keys.loginNeed
+import io.github.lordofpolls.shellwave.feature.keys.rememberHardwareLevels
+import io.github.lordofpolls.shellwave.ssh.MissingSecretPrompt
+import io.github.lordofpolls.shellwave.ssh.hostUsingCredential
+import io.github.lordofpolls.shellwave.ssh.missingSecretPrompt
 import io.github.lordofpolls.shellwave.core.crypto.isBiometricCancellation
 import io.github.lordofpolls.shellwave.core.db.dao.ColorSchemeDao
 import io.github.lordofpolls.shellwave.core.db.dao.CredentialDao
@@ -428,7 +435,8 @@ class MainActivity : FragmentActivity() {
                 var subStack by rememberSaveable { mutableStateOf(emptyList<String>()) }
 
                 fun push(kind: String) {
-                    subStack = subStack + kind
+                    // Every "addEdit" shows editingHostId, so there is only ever room for one.
+                    subStack = (if (kind == "addEdit") subStack - kind else subStack) + kind
                 }
 
                 // False at the true root, where the BackHandler below is disabled so the system
@@ -496,6 +504,10 @@ class MainActivity : FragmentActivity() {
                     mutableStateOf<AgentConsentRequest?>(null)
                 }
                 var pendingAgentConsent by remember { mutableStateOf<PendingAgentConsent?>(null) }
+                var missingSecret by rememberSaveable { mutableStateOf<MissingSecretPrompt?>(null) }
+                var keyToShow by rememberSaveable { mutableStateOf<Long?>(null) }
+                // Waiting on the open host editor to agree to be left.
+                var leavingEditorFor by rememberSaveable { mutableStateOf<MissingSecretPrompt?>(null) }
                 // Set when a specific session is tapped, rather than always landing on the first
                 // one.
                 var targetSessionId by rememberSaveable { mutableStateOf<Long?>(null) }
@@ -579,6 +591,16 @@ class MainActivity : FragmentActivity() {
                     }
                 }
 
+                suspend fun reportUnlockFailure(e: Exception, host: HostEntity?) {
+                    // A cancelled biometric prompt is the user changing their mind.
+                    if (e.isBiometricCancellation()) return
+                    if (e is MissingSecretException && host != null) {
+                        missingSecret = missingSecretPrompt(e, hostUsingCredential(host, hostDao, e.credentialId))
+                    } else {
+                        scriptRunController.reportError(unlockFailureMessage(e), title = "Couldn't unlock credential")
+                    }
+                }
+
                 // A key that cannot be unsealed costs the forwarding, never the connection.
                 suspend fun unsealApprovedKeys(approvedKeys: List<CredentialEntity>): List<AgentKey> =
                     try {
@@ -621,12 +643,7 @@ class MainActivity : FragmentActivity() {
                             val id = openSession(spec, agentKeys)
                             notice?.let { sessionAlerts.notice(id, spec.hostname, it) }
                         } catch (e: Exception) {
-                            // A cancelled biometric prompt is the user changing their mind; only a
-                            // genuine failure (lockout, no credential) gets surfaced.
-                            if (!e.isBiometricCancellation()) scriptRunController.reportError(
-                                unlockFailureMessage(e),
-                                title = "Couldn't unlock credential",
-                            )
+                            reportUnlockFailure(e, host)
                         }
                     }
                 }
@@ -648,8 +665,9 @@ class MainActivity : FragmentActivity() {
                         return
                     }
                     scope.launch {
+                        var host: HostEntity? = null
                         try {
-                            val host = hostDao.getById(hostId)
+                            host = hostDao.getById(hostId)
                             if (host == null) {
                                 // Deleted: the stored spec still dials, but its forwarding fails closed.
                                 sessionManager.reconnectNow(id, sessionManager.specOf(id))
@@ -677,10 +695,7 @@ class MainActivity : FragmentActivity() {
                                 }
                             }
                         } catch (e: Exception) {
-                            if (!e.isBiometricCancellation()) scriptRunController.reportError(
-                                unlockFailureMessage(e),
-                                title = "Couldn't unlock credential",
-                            )
+                            reportUnlockFailure(e, host)
                         }
                     }
                 }
@@ -732,10 +747,7 @@ class MainActivity : FragmentActivity() {
                             val spec = resolveConnectionSpec(host, hostDao, credentialVault, this@MainActivity)
                             sessionManager.reconnectNow(id, spec, unsealApprovedKeys(approvedKeys))
                         } catch (e: Exception) {
-                            if (!e.isBiometricCancellation()) scriptRunController.reportError(
-                                unlockFailureMessage(e),
-                                title = "Couldn't unlock credential",
-                            )
+                            reportUnlockFailure(e, host)
                         }
                     }
                 }
@@ -890,6 +902,38 @@ class MainActivity : FragmentActivity() {
                     }
                 }
 
+                fun follow(prompt: MissingSecretPrompt) {
+                    val hostId = prompt.editHostId
+                    if (hostId != null) {
+                        editingHostId = hostId
+                        push("addEdit")
+                    } else {
+                        keyToShow = prompt.credentialId
+                        selectDestination(AppDestination.KEYS)
+                    }
+                }
+                LaunchedEffect(subStack.lastOrNull()) {
+                    if (subStack.lastOrNull() != "addEdit") leavingEditorFor = null
+                }
+                missingSecret?.let { prompt ->
+                    AlertDialog(
+                        onDismissRequest = { missingSecret = null },
+                        title = { Text(prompt.title) },
+                        text = { Text(prompt.body) },
+                        confirmButton = {
+                            TextButton(onClick = {
+                                missingSecret = null
+                                if (subStack.lastOrNull() != "addEdit") {
+                                    follow(prompt)
+                                } else if (prompt.editHostId != editingHostId) {
+                                    leavingEditorFor = prompt
+                                }
+                            }) { Text(prompt.action) }
+                        },
+                        dismissButton = { TextButton(onClick = { missingSecret = null }) { Text("Cancel") } },
+                    )
+                }
+
                 var shortcutHostId by rememberSaveable { mutableStateOf(-1L) }
                 var shortcutHost by remember { mutableStateOf<HostEntity?>(null) }
                 fun closeShortcutPrompt() {
@@ -930,6 +974,7 @@ class MainActivity : FragmentActivity() {
                 val askForNotifications = !notificationsGranted.value &&
                         summaries.any { it.status == SessionStatus.CONNECTED } &&
                         hostKeyPrompts.isEmpty() && signInPrompts.isEmpty() && !showSupportPrompt &&
+                        missingSecret == null &&
                         shortcutHost == null && pendingSavedHostOffer == null && pendingQuickConnect == null &&
                         passwordRetrySessionId == null && pendingAgentConsent == null && scriptRunController.pending == null &&
                         scriptRunController.pendingHostChoice == null && scriptRunController.error == null &&
@@ -1001,7 +1046,14 @@ class MainActivity : FragmentActivity() {
                                             .collectAsState(initial = emptyList())
                                         val groups by groupDao.observeAll()
                                             .collectAsState(initial = emptyList())
+                                        val credentials by credentialDao.observeAll()
+                                            .collectAsState(initial = emptyList())
+                                        val hardwareLevels = rememberHardwareLevels(credentials)
                                         HomeScreen(
+                                            loginNeeds = credentials.mapNotNull { credential ->
+                                                loginNeed(credential, credential.keystoreAlias?.let(hardwareLevels::get))
+                                                    ?.let { credential.id to it }
+                                            }.toMap(),
                                             hosts = hosts,
                                             recents = recents,
                                             groups = groups,
@@ -1098,23 +1150,33 @@ class MainActivity : FragmentActivity() {
                                     is Screen.AddEditHost -> {
                                         val hosts by hostDao.observeAll()
                                             .collectAsState(initial = emptyList())
-                                        AddEditHostScreen(
-                                            existing = hosts.firstOrNull { it.id == current.hostId },
-                                            hostDao = hostDao,
-                                            groupDao = groupDao,
-                                            credentialVault = credentialVault,
-                                            credentialDao = credentialDao,
-                                            keyEnrolment = keyEnrolment,
-                                            terminalProfileDao = terminalProfileDao,
-                                            colorSchemeDao = colorSchemeDao,
-                                            keyBarLayoutDao = keyBarLayoutDao,
-                                            portForwardDao = portForwardDao,
-                                            scriptRunner = scriptRunner,
-                                            sessionManager = sessionManager,
-                                            onDone = { popBack() },
-                                            modifier = Modifier.weight(1f),
-                                            prefill = hostPrefill.takeIf { current.hostId == null },
-                                        )
+                                        // Another host gets a new form: nothing typed for one, a password
+                                        // above all, may be saved to another.
+                                        key(current.hostId ?: -1L) {
+                                            AddEditHostScreen(
+                                                existing = hosts.firstOrNull { it.id == current.hostId },
+                                                hostDao = hostDao,
+                                                groupDao = groupDao,
+                                                credentialVault = credentialVault,
+                                                credentialDao = credentialDao,
+                                                keyEnrolment = keyEnrolment,
+                                                terminalProfileDao = terminalProfileDao,
+                                                colorSchemeDao = colorSchemeDao,
+                                                keyBarLayoutDao = keyBarLayoutDao,
+                                                portForwardDao = portForwardDao,
+                                                scriptRunner = scriptRunner,
+                                                sessionManager = sessionManager,
+                                                onDone = { popBack() },
+                                                modifier = Modifier.weight(1f),
+                                                prefill = hostPrefill.takeIf { current.hostId == null },
+                                                leaveRequested = leavingEditorFor != null,
+                                                onLeaveAnswered = { leave ->
+                                                    val prompt = leavingEditorFor
+                                                    leavingEditorFor = null
+                                                    if (leave && prompt != null) follow(prompt)
+                                                },
+                                            )
+                                        }
                                     }
 
                                     is Screen.Sessions -> {
@@ -1397,6 +1459,8 @@ class MainActivity : FragmentActivity() {
                                             credentialVault = credentialVault,
                                             hostDao = hostDao,
                                             biometricGate = biometricGate,
+                                            showKeyId = keyToShow,
+                                            onKeyShown = { keyToShow = null },
                                             modifier = Modifier.weight(1f),
                                         )
                                     }

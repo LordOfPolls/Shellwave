@@ -1,5 +1,6 @@
 package io.github.lordofpolls.shellwave.feature.keys
 
+import io.github.lordofpolls.shellwave.core.crypto.DifferentKeyException
 import io.github.lordofpolls.shellwave.ssh.PuttyKeyFixtures
 import io.github.lordofpolls.shellwave.ssh.publicKeyLineOf
 import org.junit.Assert.assertEquals
@@ -33,5 +34,13 @@ class KeyImportErrorTest {
     fun `anything else passes through untouched`() {
         assertEquals("disk on fire", keyImportErrorMessage(RuntimeException("disk on fire")))
         assertEquals("Could not store the key", keyImportErrorMessage(RuntimeException()))
+    }
+
+    @Test
+    fun aDifferentKeyIsNotReadAsAPassphraseProblemBecauseOfItsLabel() {
+        assertEquals(
+            "That's a different key. Its fingerprint doesn't match \"password box\".",
+            keyImportErrorMessage(DifferentKeyException("password box")),
+        )
     }
 }

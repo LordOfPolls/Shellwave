@@ -92,6 +92,8 @@ fun HostCard(
     /** Null in every sort mode but manual. */
     onMoveUp: (() -> Unit)? = null,
     onMoveDown: (() -> Unit)? = null,
+    /** What the host's login is still missing, in words. */
+    loginNeed: String? = null,
     /** Empty hides "Move to group". */
     moveTargets: List<HostMoveTarget> = emptyList(),
     /** Non-null while the host has a session, whatever its status. */
@@ -161,6 +163,14 @@ fun HostCard(
                         }
                     } else if (reachability != null) {
                         ReachabilityMarker(reachability)
+                    }
+                    if (loginNeed != null) {
+                        Text(
+                            loginNeed,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.error,
+                            maxLines = 1,
+                        )
                     }
                 }
                 MachineText(

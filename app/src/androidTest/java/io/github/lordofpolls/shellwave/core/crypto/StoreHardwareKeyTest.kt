@@ -34,6 +34,7 @@ private class ThrowingInsertDao : CredentialDao {
         certificate: String?,
     ): Int = TODO()
     override suspend fun replaceHardwareKey(id: Long, expectedAlias: String?, alias: String, publicKeyText: String): Int = TODO()
+    override suspend fun replaceEmptyKey(id: Long, expectedPublicKeyText: String?, keystoreAlias: String, secretIv: ByteArray, secretCiphertext: ByteArray, publicKeyText: String): Int = TODO()
     override suspend fun getById(id: Long): CredentialEntity? = null
     override fun observeAll(): Flow<List<CredentialEntity>> = emptyFlow()
     override suspend fun insert(credential: CredentialEntity): Long = throw IllegalStateException("insert failed")

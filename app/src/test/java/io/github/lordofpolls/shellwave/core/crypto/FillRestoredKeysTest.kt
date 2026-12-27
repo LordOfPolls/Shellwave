@@ -56,6 +56,7 @@ private class FillDao(vararg seeded: CredentialEntity) : CredentialDao {
         passphraseCiphertext: ByteArray?,
     ) = TODO()
     override suspend fun replaceHardwareKey(id: Long, expectedAlias: String?, alias: String, publicKeyText: String): Int = TODO()
+    override suspend fun replaceEmptyKey(id: Long, expectedPublicKeyText: String?, keystoreAlias: String, secretIv: ByteArray, secretCiphertext: ByteArray, publicKeyText: String): Int = TODO()
     override suspend fun setConfirmEachSignature(id: Long, on: Boolean) = TODO()
     override suspend fun delete(credential: CredentialEntity) = TODO()
     override suspend fun deleteUnusedPasswords(before: Long): Unit = TODO()

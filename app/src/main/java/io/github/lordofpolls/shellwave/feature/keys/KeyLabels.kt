@@ -3,6 +3,7 @@ package io.github.lordofpolls.shellwave.feature.keys
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.produceState
 import io.github.lordofpolls.shellwave.core.crypto.CredentialType
+import io.github.lordofpolls.shellwave.core.crypto.isEmptyLogin
 import io.github.lordofpolls.shellwave.core.db.entities.CredentialEntity
 import io.github.lordofpolls.shellwave.ssh.HardwareKeyLevel
 import io.github.lordofpolls.shellwave.ssh.hardwareKeyLevel
@@ -20,6 +21,15 @@ internal fun rememberHardwareLevels(keys: List<CredentialEntity>): Map<String, R
         }
     }.value
 }
+
+/** What a host card says about its own login, or null if it has what it needs as far as is known. */
+internal fun loginNeed(key: CredentialEntity, hardwareRead: Result<HardwareKeyLevel?>?): String? =
+    when {
+        !key.isEmptyLogin(hardwareRead) -> null
+        key.type == CredentialType.PASSWORD.name -> "Needs password"
+        key.type == CredentialType.PRIVATE_KEY.name -> "Needs key"
+        else -> "Key lost"
+    }
 
 /**
  * Algorithm, plus a flag for a certificate. Where [forwarded], the flag says the certificate is not
@@ -40,7 +50,9 @@ internal fun keyDescription(
                 listOfNotNull("ECDSA", read?.getOrNull()?.label).joinToString(" · ")
             }
         } else {
-            key.publicKeyText?.substringBefore(' ')
+            listOfNotNull(key.publicKeyText?.substringBefore(' '), "Missing".takeIf { key.isEmptyLogin() })
+                .joinToString(" · ")
+                .ifEmpty { null }
         },
         (if (forwarded) "Certificate not forwarded" else "Certificate").takeIf { key.certificate != null },
         "Asks on every signature".takeIf { key.confirmEachSignature },

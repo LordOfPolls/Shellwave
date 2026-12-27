@@ -538,10 +538,15 @@ class ConfigImportTest {
 
         val hardwareOnly = credentialNotes(listOf(hardware, hardware)).single()
         assertTrue(hardwareOnly, hardwareOnly.startsWith("2 hardware keys were lost. Replace them on the Keys screen"))
-        assertTrue("enter its secret" in credentialNotes(listOf(password)).single())
-        assertFalse("private key" in credentialNotes(listOf(password)).single())
-        assertTrue("only needs entering once" in credentialNotes(listOf(credential.copy(type = "PRIVATE_KEY"))).single())
-        assertEquals(2, credentialNotes(listOf(password, hardware)).size)
+        val key = credential.copy(type = "PRIVATE_KEY")
+        val passwordOnly = credentialNotes(listOf(password, password)).single()
+        assertTrue(passwordOnly, "Open each host marked Needs password" in passwordOnly)
+        val keyOnly = credentialNotes(listOf(key)).single()
+        assertTrue(keyOnly, "Import or replace them on the Keys screen" in keyOnly)
+        assertEquals(listOf(passwordOnly, keyOnly), credentialNotes(listOf(key, password)))
+        assertEquals(listOf(passwordOnly) + hardwareOnly, credentialNotes(listOf(password, hardware, hardware)))
+        assertEquals(listOf(keyOnly) + hardwareOnly, credentialNotes(listOf(key, hardware, hardware)))
+        assertEquals(3, credentialNotes(listOf(password, key, hardware)).size)
         assertTrue(credentialNotes(listOf(credential.copy(type = "KEYBOARD_INTERACTIVE"))).isEmpty())
     }
 

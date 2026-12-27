@@ -58,6 +58,45 @@ class CredentialDaoResealTest {
     }
 
     @Test
+    fun anEmptyKeyIsOnlyReplacedWhileItStillHoldsTheOldPublicKey() = runBlocking {
+        val dao = db.credentialDao()
+        val id = dao.insert(
+            CredentialEntity(
+                type = "PRIVATE_KEY",
+                label = "spare",
+                keystoreAlias = null,
+                secretIv = null,
+                secretCiphertext = null,
+                passphraseIv = byteArrayOf(5),
+                passphraseCiphertext = byteArrayOf(6),
+                publicKeyText = "old",
+                createdAt = 5L,
+                certificate = "cert",
+                confirmEachSignature = true,
+            ),
+        )
+        val before = dao.getById(id)!!
+
+        assertEquals(0, dao.replaceEmptyKey(id, "other", "vault_default", byteArrayOf(1), byteArrayOf(2), "new"))
+        assertEquals(before, dao.getById(id))
+
+        assertEquals(1, dao.replaceEmptyKey(id, "old", "vault_default", byteArrayOf(1), byteArrayOf(2), "new"))
+        val replaced = before.copy(
+            keystoreAlias = "vault_default",
+            secretIv = byteArrayOf(1),
+            secretCiphertext = byteArrayOf(2),
+            passphraseIv = null,
+            passphraseCiphertext = null,
+            publicKeyText = "new",
+            certificate = null,
+        )
+        assertEquals(replaced, dao.getById(id))
+
+        assertEquals(0, dao.replaceEmptyKey(id, "new", "vault_default", byteArrayOf(3), byteArrayOf(4), "newer"))
+        assertEquals(replaced, dao.getById(id))
+    }
+
+    @Test
     fun anImportedKeyIsFilledOnceAndKeepsWhatItHad() = runBlocking {
         val dao = db.credentialDao()
         val id = dao.insert(

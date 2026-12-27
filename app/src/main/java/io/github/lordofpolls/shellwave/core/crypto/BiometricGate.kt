@@ -4,6 +4,8 @@ import androidx.biometric.BiometricManager.Authenticators.BIOMETRIC_STRONG
 import androidx.biometric.BiometricPrompt
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.suspendCancellableCoroutine
 import javax.crypto.Cipher
@@ -87,47 +89,67 @@ class BiometricGate @Inject constructor() {
                 "The screen changed before the unlock prompt could open. Try again.",
             )
         }
-        return suspendCancellableCoroutine { cont ->
-            val executor = ContextCompat.getMainExecutor(activity)
-            val prompt =
-                BiometricPrompt(
-                    activity,
-                    executor,
-                    object : BiometricPrompt.AuthenticationCallback() {
-                        override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
-                            // Null here is correct for the plain form and a contract breach for the
-                            // CryptoObject one, so only that caller treats it as an error.
-                            cont.resume(result.cryptoObject)
-                        }
+        // A prompt whose activity is destroyed for good is never called back.
+        val waiters = ViewModelProvider(activity)[PromptWaiters::class.java]
+        var abandon: () -> Unit = {}
+        return try {
+            suspendCancellableCoroutine { cont ->
+                abandon = {
+                    if (cont.isActive) cont.resumeWithException(
+                        BiometricAuthException(BiometricPrompt.ERROR_CANCELED, "The unlock prompt was closed."),
+                    )
+                }
+                waiters.waiting += abandon
+                val executor = ContextCompat.getMainExecutor(activity)
+                val prompt =
+                    BiometricPrompt(
+                        activity,
+                        executor,
+                        object : BiometricPrompt.AuthenticationCallback() {
+                            override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                                // Null here is correct for the plain form and a contract breach for the
+                                // CryptoObject one, so only that caller treats it as an error.
+                                if (cont.isActive) cont.resume(result.cryptoObject)
+                            }
 
-                        override fun onAuthenticationError(
-                            errorCode: Int,
-                            errString: CharSequence
-                        ) {
-                            if (cont.isActive) cont.resumeWithException(
-                                BiometricAuthException(
-                                    errorCode,
-                                    errString.toString()
+                            override fun onAuthenticationError(
+                                errorCode: Int,
+                                errString: CharSequence
+                            ) {
+                                if (cont.isActive) cont.resumeWithException(
+                                    BiometricAuthException(
+                                        errorCode,
+                                        errString.toString()
+                                    )
                                 )
-                            )
-                        }
+                            }
 
-                        override fun onAuthenticationFailed() {
-                            // A single failed match (bad fingerprint/face): prompt stays open for
-                            // retry.
-                        }
-                    },
-                )
-            val info =
-                BiometricPrompt.PromptInfo.Builder()
-                    .setTitle(title)
-                    .apply { if (subtitle != null) setSubtitle(subtitle) }
-                    .apply { if (description != null) setDescription(description) }
-                    .setNegativeButtonText(negativeLabel)
-                    .setAllowedAuthenticators(BIOMETRIC_STRONG)
-                    .build()
-            cont.invokeOnCancellation { prompt.cancelAuthentication() }
-            if (crypto != null) prompt.authenticate(info, crypto) else prompt.authenticate(info)
+                            override fun onAuthenticationFailed() {
+                                // A single failed match (bad fingerprint/face): prompt stays open for
+                                // retry.
+                            }
+                        },
+                    )
+                val info =
+                    BiometricPrompt.PromptInfo.Builder()
+                        .setTitle(title)
+                        .apply { if (subtitle != null) setSubtitle(subtitle) }
+                        .apply { if (description != null) setDescription(description) }
+                        .setNegativeButtonText(negativeLabel)
+                        .setAllowedAuthenticators(BIOMETRIC_STRONG)
+                        .build()
+                cont.invokeOnCancellation { prompt.cancelAuthentication() }
+                if (crypto != null) prompt.authenticate(info, crypto) else prompt.authenticate(info)
+            }
+        } finally {
+            waiters.waiting -= abandon
         }
     }
+}
+
+/** Cleared when the activity is destroyed for good, and kept through configuration changes. */
+class PromptWaiters : ViewModel() {
+    val waiting = mutableSetOf<() -> Unit>()
+
+    override fun onCleared() = waiting.toList().forEach { it() }
 }

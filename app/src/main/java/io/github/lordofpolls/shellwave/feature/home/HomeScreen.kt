@@ -130,6 +130,8 @@ fun HomeScreen(
     onResumeSaved: (HostEntity) -> Unit = onConnectSaved,
     /** Session ids in the order last viewed, newest last. */
     viewedSessionIds: List<Long> = emptyList(),
+    /** By credential id; see [HostCard]'s parameter of the same name. */
+    loginNeeds: Map<Long, String> = emptyMap(),
     onOpenSession: (Long) -> Unit = {},
     onOpenSessionList: () -> Unit = {},
     onAddHost: () -> Unit,
@@ -395,6 +397,7 @@ fun HomeScreen(
                                 }
                             },
                             accent = (host.color ?: group?.color)?.let { Color(it) },
+                            loginNeed = loginNeeds[host.credentialId],
                             onMoveUp = if (movable && index > 0) {
                                 { scope.launch { onSetHostPositions(positionsFor(swapped(hostIds, index, -1))) } }
                             } else null,

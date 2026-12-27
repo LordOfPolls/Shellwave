@@ -7,6 +7,7 @@ import io.github.lordofpolls.shellwave.core.crypto.VaultCrypto.Companion.ALIAS_B
 import io.github.lordofpolls.shellwave.core.crypto.VaultCrypto.Companion.ALIAS_DEFAULT
 import io.github.lordofpolls.shellwave.core.crypto.VaultCrypto.Companion.BIOMETRIC_WINDOW_SECONDS
 import java.security.KeyStore
+import java.security.InvalidAlgorithmParameterException
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -108,7 +109,16 @@ class VaultCrypto @Inject constructor() {
         }
         val keyGenerator =
             KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEYSTORE)
-        keyGenerator.init(builder.build())
+        try {
+            keyGenerator.init(builder.build())
+        } catch (e: InvalidAlgorithmParameterException) {
+            // What the Keystore throws when nothing is enrolled, wrapping a message meant for developers.
+            if (!requireBiometric) throw e
+            throw IllegalStateException(
+                "No fingerprint is set up on this phone. Add one in Android's settings, or turn off biometric unlock for this.",
+                e,
+            )
+        }
         keyGenerator.generateKey()
     }
 

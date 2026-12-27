@@ -8,6 +8,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
@@ -19,6 +20,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -38,6 +40,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
@@ -73,6 +76,7 @@ import androidx.fragment.app.FragmentActivity
 import io.github.lordofpolls.shellwave.core.crypto.BiometricAuthException
 import io.github.lordofpolls.shellwave.core.crypto.BiometricGate
 import io.github.lordofpolls.shellwave.core.crypto.isBiometricCancellation
+import io.github.lordofpolls.shellwave.core.crypto.isEmptyLogin
 import io.github.lordofpolls.shellwave.core.crypto.CredentialType
 import io.github.lordofpolls.shellwave.core.crypto.CredentialVault
 import io.github.lordofpolls.shellwave.core.db.dao.CredentialDao
@@ -87,10 +91,10 @@ import io.github.lordofpolls.shellwave.ssh.HardwareKeyLevel
 import io.github.lordofpolls.shellwave.ssh.HardwareKeyResult
 import io.github.lordofpolls.shellwave.ssh.generateHardwareKey
 import io.github.lordofpolls.shellwave.ssh.generateKeyPair
-import io.github.lordofpolls.shellwave.ssh.isHardwareKeyMissing
 import io.github.lordofpolls.shellwave.ssh.parsePublicKeyLine
 import io.github.lordofpolls.shellwave.ssh.publicKeyLineOf
 import io.github.lordofpolls.shellwave.ssh.readKeyText
+import io.github.lordofpolls.shellwave.ssh.replacementAlgorithm
 import io.github.lordofpolls.shellwave.ssh.sha256Fingerprint
 import io.github.lordofpolls.shellwave.ui.design.EmptyState
 import io.github.lordofpolls.shellwave.ui.design.FingerprintBlock
@@ -116,6 +120,9 @@ fun KeysScreen(
     hostDao: HostDao,
     biometricGate: BiometricGate,
     modifier: Modifier = Modifier,
+    /** Scrolled into view once, then [onKeyShown]. */
+    showKeyId: Long? = null,
+    onKeyShown: () -> Unit = {},
 ) {
     val activity = LocalActivity.current as FragmentActivity
     val scope = rememberCoroutineScope()
@@ -126,10 +133,19 @@ fun KeysScreen(
     val hardwareLevels = rememberHardwareLevels(keys)
     val hostsOrNull by hostDao.observeAll().collectAsState<List<HostEntity>, List<HostEntity>?>(initial = null)
     val hosts = hostsOrNull.orEmpty()
+    val listState = rememberLazyListState()
+    val showIndex = keys.indexOfFirst { it.id == showKeyId }
+    LaunchedEffect(showIndex) {
+        if (showIndex >= 0) {
+            listState.scrollToItem(showIndex)
+            onKeyShown()
+        }
+    }
 
     var addMenuOpen by rememberSaveable { mutableStateOf(false) }
     var generating by rememberSaveable { mutableStateOf(false) }
     var importing by rememberSaveable { mutableStateOf(false) }
+    var restoringId by rememberSaveable { mutableStateOf<Long?>(null) }
     var renamingId by rememberSaveable { mutableStateOf<Long?>(null) }
     var deletingId by rememberSaveable { mutableStateOf<Long?>(null) }
     var replacingId by rememberSaveable { mutableStateOf<Long?>(null) }
@@ -186,6 +202,7 @@ fun KeysScreen(
                 )
             } else {
                 LazyColumn(
+                    state = listState,
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(horizontal = 16.dp + LocalReadableInset.current, vertical = 16.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -194,8 +211,8 @@ fun KeysScreen(
                         val alias = key.keystoreAlias
                         KeyCard(
                             key = key,
-                            missing = key.type == CredentialType.HARDWARE_KEY.name &&
-                                isHardwareKeyMissing(alias, alias?.let(hardwareLevels::get)),
+                            missing = key.isEmptyLogin(alias?.let(hardwareLevels::get)),
+                            onImport = { message = null; restoringId = key.id },
                             onReplace = {
                                 message = null
                                 replaceError = null
@@ -339,6 +356,22 @@ fun KeysScreen(
         )
     }
 
+    keys.firstOrNull { it.id == restoringId }?.let { key ->
+        AddKeyDialog(
+            title = "Import ${credentialLabel(key)}",
+            confirmLabel = "Import",
+            onDismiss = { restoringId = null },
+            onConfirm = { _, pem, passphrase, _, requireBiometric, _ ->
+                runCatching {
+                    val publicKeyLine = withContext(Dispatchers.Default) { publicKeyLineOf(pem, passphrase, null) }
+                    credentialVault.restorePrivateKey(key.id, pem, passphrase, publicKeyLine, requireBiometric, activity)
+                }.exceptionOrNull()
+            },
+            importing = true,
+            showLabel = false,
+        )
+    }
+
     keys.firstOrNull { it.id == replacingId }?.let { key ->
         // Told apart by the row itself, so a rotation mid-generation still ends on the new key.
         if (key.publicKeyText == replacingPublicKey) {
@@ -363,6 +396,10 @@ fun KeysScreen(
                                 "or the server's console.",
                         )
                         Text(key.publicKeyText.orEmpty(), style = MaterialTheme.typography.bodySmall)
+                        replacingPublicKey?.let(::parsePublicKeyLine)?.let {
+                            Text("Then, if nothing else uses the old key, remove its line. Its fingerprint is:")
+                            Text(sha256Fingerprint(it), style = MaterialTheme.typography.bodySmall)
+                        }
                     }
                 },
                 confirmButton = {
@@ -535,22 +572,38 @@ private fun ReplaceKeyDialog(
     onDismiss: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
+    val activity = LocalActivity.current as FragmentActivity
+    val hardware = key.type == CredentialType.HARDWARE_KEY.name
+    val algorithm = replacementAlgorithm(key.publicKeyText)
+    var requireBiometric by rememberSaveable { mutableStateOf(false) }
     AlertDialog(
         onDismissRequest = { if (!replaceInFlight) onDismiss() },
         title = { Text("Replace ${credentialLabel(key)}?") },
         text = {
-            Column(
-                modifier = Modifier.verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
+            DialogBody(error = replaceError) {
                 Text(
-                    "Shellwave will make a new hardware key and use it for every host that used this one. " +
-                        "Your servers don't know the new key yet, so you'll need to install its public key on " +
-                        "each of them.",
+                    (if (hardware) {
+                        "Shellwave will make a new hardware key"
+                    } else {
+                        "Use this if you don't have the key file, for example because Shellwave generated the " +
+                            "key. Shellwave will make a new key"
+                    }) + " and use it for every host that used this one. Your servers don't know the new key " +
+                        "yet, so you'll need to install its public key on each of them.",
                 )
                 usage?.let { Text(it) }
-                replaceError?.let {
-                    Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                if (!hardware) {
+                    if (algorithm == null) Text("Shellwave can't make this type of key, so the new one will be ed25519.")
+                    if (algorithm == GeneratedKeyAlgorithm.ECDSA_P256 &&
+                        key.publicKeyText?.startsWith("ecdsa-sha2-nistp256 ") != true
+                    ) {
+                        Text("Shellwave only makes ECDSA P-256 keys, so the new one will be ECDSA P-256.")
+                    }
+                    SettingsSwitch(
+                        title = "Require biometric unlock",
+                        description = "Ask for a fingerprint before this key is used.",
+                        checked = requireBiometric,
+                        onCheckedChange = { requireBiometric = it },
+                    )
                 }
             }
         },
@@ -565,16 +618,30 @@ private fun ReplaceKeyDialog(
                     scope.launch {
                         runCatching {
                             withContext(NonCancellable) {
-                                when (val result = withContext(Dispatchers.Default) { generateHardwareKey(key.label) }) {
-                                    is HardwareKeyResult.Created -> {
-                                        val replaced = credentialVault.replaceHardwareKey(key.id, result.alias, result.publicKeyLine)
-                                        if (!replaced) replaceError = "This key is no longer missing, so nothing changed."
+                                val replaced = if (hardware) {
+                                    when (val result = withContext(Dispatchers.Default) { generateHardwareKey(key.label) }) {
+                                        is HardwareKeyResult.Created ->
+                                            credentialVault.replaceHardwareKey(key.id, result.alias, result.publicKeyLine)
+                                        HardwareKeyResult.NotInHardware -> {
+                                            replaceError = "This phone can't keep SSH keys in secure hardware, so this key can't be replaced."
+                                            return@withContext
+                                        }
                                     }
-                                    HardwareKeyResult.NotInHardware ->
-                                        replaceError = "This phone can't keep SSH keys in secure hardware, so this key can't be replaced."
+                                } else {
+                                    val generated = withContext(Dispatchers.Default) {
+                                        generateKeyPair(algorithm ?: GeneratedKeyAlgorithm.ED25519, key.label)
+                                    }
+                                    credentialVault.replacePrivateKey(
+                                        key.id, key.publicKeyText, generated, requireBiometric, activity,
+                                    )
                                 }
+                                if (!replaced) replaceError = "This key is no longer missing, so nothing changed."
                             }
-                        }.onFailure { replaceError = it.message ?: "Could not replace the key" }
+                        }.onFailure {
+                            if (it !is Exception || !it.isBiometricCancellation()) {
+                                replaceError = it.message ?: "Could not replace the key"
+                            }
+                        }
                         // Not inside the block: a scope cancelled before it starts would never run it.
                     }.invokeOnCompletion { replaceInFlight = false }
                 },
@@ -590,6 +657,7 @@ private fun KeyCard(
     usage: String,
     hardwareLevels: Map<String, Result<HardwareKeyLevel?>>,
     missing: Boolean,
+    onImport: () -> Unit,
     onReplace: () -> Unit,
     onCopy: () -> Unit,
     onShare: () -> Unit,
@@ -630,15 +698,30 @@ private fun KeyCard(
                 FingerprintBlock(fingerprint = fingerprint)
             }
             if (missing) {
+                val hardware = key.type == CredentialType.HARDWARE_KEY.name
                 Text(
-                    "Lost when Shellwave was removed or moved to another phone. It can't be recovered.",
+                    if (hardware) {
+                        "Lost when Shellwave was removed or moved to another phone. It can't be recovered."
+                    } else {
+                        "The private key isn't on this phone. Config exports don't include it."
+                    },
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.error,
                 )
-                Button(
-                    onClick = onReplace,
-                    modifier = Modifier.semantics { contentDescription = "Replace $name" },
-                ) { Text("Replace") }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (!hardware) {
+                        Button(
+                            onClick = onImport,
+                            modifier = Modifier.semantics { contentDescription = "Import key $name" },
+                        ) { Text("Import key") }
+                    }
+                    val replaceModifier = Modifier.semantics { contentDescription = "Replace $name" }
+                    if (hardware) {
+                        Button(onClick = onReplace, modifier = replaceModifier) { Text("Replace") }
+                    } else {
+                        OutlinedButton(onClick = onReplace, modifier = replaceModifier) { Text("Replace") }
+                    }
+                }
             }
             SettingsSwitch(
                 title = "Confirm each signature",
@@ -691,6 +774,7 @@ private fun AddKeyDialog(
     ) -> Throwable?,
     algorithms: List<GeneratedKeyAlgorithm> = emptyList(),
     importing: Boolean = false,
+    showLabel: Boolean = true,
 ) {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
@@ -720,17 +804,16 @@ private fun AddKeyDialog(
         onDismissRequest = { if (!busy) onDismiss() },
         title = { Text(title) },
         text = {
-            Column(
-                modifier = Modifier.verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                OutlinedTextField(
-                    value = label,
-                    onValueChange = { label = it },
-                    label = { Text("Label") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
+            DialogBody(error = error ?: pickError) {
+                if (showLabel) {
+                    OutlinedTextField(
+                        value = label,
+                        onValueChange = { label = it },
+                        label = { Text("Label") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
                 algorithms.forEach { option ->
                     RadioRow(
                         selected = algorithm == option,
@@ -781,9 +864,6 @@ private fun AddKeyDialog(
                         onCheckedChange = { requireBiometric = it },
                     )
                 }
-                (error ?: pickError)?.let {
-                    Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
-                }
             }
         },
         confirmButton = {
@@ -791,6 +871,7 @@ private fun AddKeyDialog(
                 enabled = (!importing || privateKey.isNotBlank()) && !busy,
                 onClick = {
                     busy = true
+                    error = null
                     scope.launch {
                         val failure = onConfirm(
                             label.ifBlank { null },
@@ -808,4 +889,19 @@ private fun AddKeyDialog(
         },
         dismissButton = { TextButton(enabled = !busy, onClick = onDismiss) { Text("Cancel") } },
     )
+}
+
+/** [error] stays put below the scrolling [content], which a pasted key can make far taller than the dialog. */
+@Composable
+private fun DialogBody(error: String?, content: @Composable ColumnScope.() -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(
+            modifier = Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            content = content,
+        )
+        if (error != null) {
+            Text(error, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+        }
+    }
 }

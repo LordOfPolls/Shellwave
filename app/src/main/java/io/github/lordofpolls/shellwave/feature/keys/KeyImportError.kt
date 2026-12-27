@@ -1,5 +1,6 @@
 package io.github.lordofpolls.shellwave.feature.keys
 
+import io.github.lordofpolls.shellwave.core.crypto.DifferentKeyException
 import com.hierynomus.sshj.common.KeyDecryptionFailedException
 
 /**
@@ -9,6 +10,8 @@ import com.hierynomus.sshj.common.KeyDecryptionFailedException
  */
 internal fun keyImportErrorMessage(failure: Throwable): String {
     val raw = failure.message
+    // Carries the key's label, which may itself say "password".
+    if (failure is DifferentKeyException) return raw.orEmpty()
     val advice = when {
         failure is KeyDecryptionFailedException || raw?.contains("passphrase", ignoreCase = true) == true ||
             raw?.contains("password", ignoreCase = true) == true ->

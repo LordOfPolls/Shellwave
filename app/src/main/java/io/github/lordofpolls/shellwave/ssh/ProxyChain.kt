@@ -2,6 +2,7 @@ package io.github.lordofpolls.shellwave.ssh
 
 import androidx.fragment.app.FragmentActivity
 import io.github.lordofpolls.shellwave.core.crypto.CredentialVault
+import io.github.lordofpolls.shellwave.core.crypto.MissingSecretException
 import io.github.lordofpolls.shellwave.core.db.dao.HostDao
 import io.github.lordofpolls.shellwave.core.db.entities.HostEntity
 import net.schmizz.sshj.SSHClient
@@ -278,6 +279,17 @@ suspend fun resolveProxyChain(target: HostEntity, hostDao: HostDao): List<HostEn
     return chain.asReversed()
 }
 
+private suspend fun CredentialVault.resolveLogin(
+    host: HostEntity,
+    activity: FragmentActivity?,
+    trigger: CredentialVault.TriggerAuth?,
+): AuthMethod =
+    try {
+        resolve(host.credentialId, activity, trigger)
+    } catch (e: MissingSecretException) {
+        throw MissingSecretException(e.credentialId, e.type, e.label, host.label ?: host.hostname)
+    }
+
 /**
  * [resolveProxyChain] with each hop's own credential resolved through the same [CredentialVault]
  * every host uses. [activity] is forwarded unchanged, so a biometric-gated hop fails a background
@@ -299,7 +311,7 @@ suspend fun resolveProxyHops(
             host.hostname,
             host.port,
             host.username,
-            credentialVault.resolve(host.credentialId, activity, trigger),
+            credentialVault.resolveLogin(host, activity, trigger),
             host.id,
             host.allowLegacyAlgorithms,
         )
@@ -312,7 +324,7 @@ suspend fun resolveConnectionSpec(
     activity: FragmentActivity?,
     trigger: CredentialVault.TriggerAuth? = null,
 ): ConnectionSpec {
-    val authMethod = credentialVault.resolve(host.credentialId, activity, trigger)
+    val authMethod = credentialVault.resolveLogin(host, activity, trigger)
     val hops = resolveProxyHops(host, hostDao, credentialVault, activity, trigger)
     return ConnectionSpec(
         host.hostname,

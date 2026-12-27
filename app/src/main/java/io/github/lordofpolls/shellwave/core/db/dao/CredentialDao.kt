@@ -76,6 +76,23 @@ interface CredentialDao {
         certificate: String?,
     ): Int
 
+    /** A new key into an empty row, only while it still holds [expectedPublicKeyText]; returns the rows changed. */
+    @Query(
+        "UPDATE credentials SET keystoreAlias = :keystoreAlias, secretIv = :secretIv, " +
+            "secretCiphertext = :secretCiphertext, passphraseIv = NULL, passphraseCiphertext = NULL, " +
+            "publicKeyText = :publicKeyText, certificate = NULL " +
+            "WHERE id = :id AND type = 'PRIVATE_KEY' AND secretCiphertext IS NULL " +
+            "AND publicKeyText IS :expectedPublicKeyText",
+    )
+    suspend fun replaceEmptyKey(
+        id: Long,
+        expectedPublicKeyText: String?,
+        keystoreAlias: String,
+        secretIv: ByteArray,
+        secretCiphertext: ByteArray,
+        publicKeyText: String,
+    ): Int
+
     @Delete
     suspend fun delete(credential: CredentialEntity)
 

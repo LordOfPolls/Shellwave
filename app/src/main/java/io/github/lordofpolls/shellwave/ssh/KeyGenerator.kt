@@ -24,6 +24,17 @@ enum class GeneratedKeyAlgorithm(val label: String) { ED25519("ed25519"), RSA("R
 
 data class GeneratedKey(val privateKeyPem: String, val publicKeyLine: String)
 
+/** The kind of key that replaces [publicKeyLine]'s, or null if Shellwave can't make that kind. */
+internal fun replacementAlgorithm(publicKeyLine: String?): GeneratedKeyAlgorithm? {
+    val type = publicKeyLine?.substringBefore(' ').orEmpty()
+    return when {
+        type == "ssh-ed25519" -> GeneratedKeyAlgorithm.ED25519
+        type == "ssh-rsa" -> GeneratedKeyAlgorithm.RSA
+        type.startsWith("ecdsa-sha2-") -> GeneratedKeyAlgorithm.ECDSA_P256
+        else -> null
+    }
+}
+
 /**
  * RSA exports as a plain PKCS8 PEM, `getEncoded()` already being PKCS8 DER. ECDSA also goes out as
  * PKCS8, but its DER needs hand-assembly first - see [ecPkcs8WithoutInnerParams] for why.

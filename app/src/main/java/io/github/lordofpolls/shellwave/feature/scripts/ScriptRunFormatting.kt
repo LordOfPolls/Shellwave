@@ -22,7 +22,8 @@ fun redact(text: String, secretValues: List<String>): String =
 fun unlockFailureMessage(e: Exception): String {
     val detail = e.message
     if (detail != null && (e is IllegalStateException || e is BiometricAuthException)) return detail
-    return "Couldn't unlock this host's saved credential. Edit the host and enter its password or key again." +
+    return "Couldn't unlock this host's saved credential. Edit the host and enter its password or key again, " +
+            "or generate a new key there." +
             detail?.let { " ($it)" }.orEmpty()
 }
 
