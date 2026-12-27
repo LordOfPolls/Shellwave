@@ -1626,36 +1626,24 @@ class MainActivity : FragmentActivity() {
                     }
                 }
 
-                // Outside screenContent, which the two layouts below call from different places.
                 FileTransferDialogs(fileTransferController)
                 SessionLoggingEffects(loggingController) { connection ->
                     sessionManager.summaries.value.any { it.connection === connection && it.status == SessionStatus.CONNECTED }
                 }
 
-                if (useRail) {
-                    // Medium/expanded width: a side rail beside the content, both in one Row.
-                    // Scaffold has no side-rail slot, so the rail sits outside it and the inner
-                    // Scaffold still only handles the status/nav bar insets; the rail's width is
-                    // reserved by the Row's weight.
-                    Row(modifier = Modifier.fillMaxSize()) {
-                        if (navChromeVisible) {
-                            ShellwaveNavigationRail(
-                                selected = destination,
-                                onSelect = ::selectDestination
-                            )
-                        }
-                        Scaffold(modifier = Modifier.weight(1f)) { innerPadding ->
-                            screenContent(
-                                innerPadding
-                            )
-                        }
+                // One call to screenContent whatever the width: saved state is keyed by position, so a second
+                // would lose every screen's own on a rotation or fold.
+                Row(modifier = Modifier.fillMaxSize()) {
+                    if (useRail && navChromeVisible) {
+                        ShellwaveNavigationRail(
+                            selected = destination,
+                            onSelect = ::selectDestination
+                        )
                     }
-                } else {
-                    // Compact width: Scaffold's own bottomBar slot, so its insets fold into
-                    // innerPadding.
                     Scaffold(
+                        modifier = Modifier.weight(1f),
                         bottomBar = {
-                            if (navChromeVisible) ShellwaveNavigationBar(
+                            if (!useRail && navChromeVisible) ShellwaveNavigationBar(
                                 selected = destination,
                                 onSelect = ::selectDestination
                             )
