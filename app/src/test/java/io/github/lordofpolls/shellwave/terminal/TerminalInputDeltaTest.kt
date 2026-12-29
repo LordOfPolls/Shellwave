@@ -1,5 +1,7 @@
 package io.github.lordofpolls.shellwave.terminal
 
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.KeyboardType
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -60,5 +62,18 @@ class TerminalInputDeltaTest {
     @Test
     fun `placeholder replaced without deletion is not charged a backspace`() {
         assertEquals(InputDelta(0, "x"), terminalInputDelta(original = " ", result = "x"))
+    }
+
+    @Test
+    fun `terminal keyboard defaults to visible password and switches to text for dictation`() {
+        val restricted = terminalKeyboardOptions(allowDictation = false)
+        assertEquals(KeyboardType.PasswordVisible, restricted.keyboardType)
+        assertEquals(false, restricted.autoCorrectEnabled)
+        assertEquals(KeyboardCapitalization.None, restricted.capitalization)
+
+        val dictation = terminalKeyboardOptions(allowDictation = true)
+        assertEquals(KeyboardType.Text, dictation.keyboardType)
+        assertEquals(false, dictation.autoCorrectEnabled)
+        assertEquals(KeyboardCapitalization.None, dictation.capitalization)
     }
 }

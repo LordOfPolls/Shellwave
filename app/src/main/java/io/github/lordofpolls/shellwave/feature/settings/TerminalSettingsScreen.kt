@@ -53,6 +53,7 @@ fun TerminalSettingsScreen(
     val context = LocalContext.current
     val bellMode by rememberPrefState { BellPreferences.get(it) }
     val remoteClipboard by rememberPrefState { PrivacyPreferences.remoteClipboardAllowed(it) }
+    val allowTerminalDictation by rememberPrefState { PrivacyPreferences.allowTerminalDictation(it) }
     val fullWidthTerminal by rememberPrefState { SessionLayoutPreferences.getFullWidthTerminal(it) }
     val hideKeyBarWithKeyboard by rememberPrefState { SessionLayoutPreferences.getHideKeyBarWithKeyboard(it) }
 
@@ -129,6 +130,12 @@ fun TerminalSettingsScreen(
                 description = "Programs on the server, such as tmux, can replace what's on your clipboard. Your own Copy and Paste always work.",
                 checked = remoteClipboard,
                 onCheckedChange = { PrivacyPreferences.setRemoteClipboardAllowed(context, it) },
+            )
+            SettingsSwitch(
+                title = "Allow voice dictation in terminal",
+                description = "Uses a normal text field instead of a visible password field so dictation tools (like Wispr Flow) can appear. Your keyboard and dictation apps can see lines you type, including passwords at prompts like sudo, and may show suggestions.",
+                checked = allowTerminalDictation,
+                onCheckedChange = { PrivacyPreferences.setAllowTerminalDictation(context, it) },
             )
             SettingsSwitch(
                 title = "Full-width terminal",
