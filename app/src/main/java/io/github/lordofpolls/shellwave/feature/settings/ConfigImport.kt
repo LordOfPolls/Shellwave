@@ -72,6 +72,7 @@ data class ImportedSettings(
     val bellMode: BellMode? = null,
     val remoteClipboard: Boolean? = null,
     val hideScreenContents: Boolean? = null,
+    val allowTerminalDictation: Boolean? = null,
     val fullWidthTerminal: Boolean? = null,
     val hideKeyBarWithKeyboard: Boolean? = null,
     val reachabilityEnabled: Boolean? = null,
@@ -313,6 +314,7 @@ private fun JSONObject?.toImportedSettings(): ImportedSettings {
         bellMode = enumOrNull(stringOrNull("bellMode")),
         remoteClipboard = booleanOrNull("remoteClipboard"),
         hideScreenContents = booleanOrNull("hideScreenContents"),
+        allowTerminalDictation = booleanOrNull("allowTerminalDictation"),
         fullWidthTerminal = booleanOrNull("fullWidthTerminal"),
         hideKeyBarWithKeyboard = booleanOrNull("hideKeyBarWithKeyboard"),
         reachabilityEnabled = booleanOrNull("reachabilityEnabled"),
@@ -489,6 +491,9 @@ constructor(
         settings.bellMode?.let { BellPreferences.set(context, it) }
         settings.remoteClipboard?.let { PrivacyPreferences.setRemoteClipboardAllowed(context, it) }
         settings.hideScreenContents?.let { PrivacyPreferences.setHideScreenContents(context, it) }
+        settings.allowTerminalDictation?.let {
+            PrivacyPreferences.setAllowTerminalDictation(context, it)
+        }
         settings.fullWidthTerminal?.let {
             SessionLayoutPreferences.setFullWidthTerminal(context, it)
         }

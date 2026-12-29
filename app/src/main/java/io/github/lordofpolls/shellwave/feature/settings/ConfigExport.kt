@@ -228,6 +228,7 @@ constructor(
             "bellMode" to BellPreferences.get(context).name,
             "remoteClipboard" to PrivacyPreferences.remoteClipboardAllowed(context),
             "hideScreenContents" to PrivacyPreferences.hideScreenContents(context),
+            "allowTerminalDictation" to PrivacyPreferences.allowTerminalDictation(context),
             "fullWidthTerminal" to SessionLayoutPreferences.getFullWidthTerminal(context),
             "hideKeyBarWithKeyboard" to SessionLayoutPreferences.getHideKeyBarWithKeyboard(context),
             "reachabilityEnabled" to ReachabilityPreferences.isEnabled(context),

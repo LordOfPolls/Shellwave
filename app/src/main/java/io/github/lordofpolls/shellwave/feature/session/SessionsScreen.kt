@@ -68,6 +68,7 @@ import io.github.lordofpolls.shellwave.core.db.entities.KeyBarLayoutEntity
 import io.github.lordofpolls.shellwave.core.db.entities.ScriptEntity
 import io.github.lordofpolls.shellwave.core.db.entities.TerminalProfileEntity
 import io.github.lordofpolls.shellwave.core.prefs.BellPreferences
+import io.github.lordofpolls.shellwave.core.prefs.PrivacyPreferences
 import io.github.lordofpolls.shellwave.core.prefs.SessionLayoutPreferences
 import io.github.lordofpolls.shellwave.core.prefs.rememberPrefState
 import io.github.lordofpolls.shellwave.core.ui.FoldPosture
@@ -420,6 +421,7 @@ internal fun SessionTabBody(
     var ctrlLatched by remember { mutableStateOf(false) }
     var altLatched by remember { mutableStateOf(false) }
     val hideKeyBarPref by rememberPrefState { SessionLayoutPreferences.getHideKeyBarWithKeyboard(it) }
+    val allowTerminalDictation by rememberPrefState { PrivacyPreferences.allowTerminalDictation(it) }
     val configuration = LocalConfiguration.current
     val keyBarHidden = shouldHideKeyBar(
         hideKeyBarPref,
@@ -849,6 +851,7 @@ internal fun SessionTabBody(
                     accessibilityLabel = "Terminal, ${slotLabel(summary.label, summary.slot)}",
                     screenText = screenText,
                     modifier = Modifier.matchParentSize(),
+                    allowDictation = allowTerminalDictation,
                 )
                 TerminalSelectionOverlay(
                     state = selectionState,

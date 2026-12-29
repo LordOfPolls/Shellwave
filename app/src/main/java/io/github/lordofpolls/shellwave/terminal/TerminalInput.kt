@@ -55,10 +55,14 @@ private const val PLACEHOLDER = " "
  * previous session.
  *
  * The buffer holds the current line until Enter so the IME can revise it, which also means the IME
- * sees that line, including a password typed at a no-echo prompt. The field uses
+ * sees that line, including a password typed at a no-echo prompt. The field defaults to
  * [KeyboardType.PasswordVisible] so the IME neither offers suggestions nor learns from that text;
  * the text stays unmasked (Compose masks only through a visual transformation) and the capture
  * logic below is unaffected.
+ *
+ * When [allowDictation] is true, the field switches to [KeyboardType.Text] so accessibility-based
+ * dictation tools (such as Wispr Flow) don't treat the terminal as a password field and hide their
+ * overlay.
  */
 @Composable
 fun TerminalInputCapture(
@@ -69,6 +73,7 @@ fun TerminalInputCapture(
     accessibilityLabel: String,
     screenText: String,
     modifier: Modifier = Modifier,
+    allowDictation: Boolean = false,
 ) {
     val state = remember(resetKey) { TextFieldState(PLACEHOLDER, TextRange(1)) }
     val currentOnText by rememberUpdatedState(onText)
@@ -109,16 +114,19 @@ fun TerminalInputCapture(
                     },
             textStyle = TextStyle(color = Color.Transparent),
             cursorBrush = SolidColor(Color.Transparent),
-            keyboardOptions =
-                KeyboardOptions(
-                    autoCorrectEnabled = false,
-                    capitalization = KeyboardCapitalization.None,
-                    // Prevent keyboard from autocorrect/suggestions
-                    keyboardType = KeyboardType.PasswordVisible,
-                ),
+            keyboardOptions = terminalKeyboardOptions(allowDictation),
         )
     }
 }
+
+internal fun terminalKeyboardOptions(allowDictation: Boolean): KeyboardOptions =
+    KeyboardOptions(
+        autoCorrectEnabled = false,
+        capitalization = KeyboardCapitalization.None,
+        // PasswordVisible suppresses IME suggestions/learning, but also makes dictation tools
+        // treat the terminal as a password field and hide their floating UI.
+        keyboardType = if (allowDictation) KeyboardType.Text else KeyboardType.PasswordVisible,
+    )
 
 internal data class InputDelta(val backspaces: Int, val text: String)
 
