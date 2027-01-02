@@ -13,14 +13,13 @@ class TerminalSelectionState {
     var selection by mutableStateOf<TerminalSelection?>(null)
         private set
 
-    // Sub-cell remainder of each handle's drag since its last full-cell step, so a slow drag still
-    // eventually crosses a boundary instead of rounding to zero every event. Per-handle, so
-    // dragging one doesn't consume the other's accumulated remainder.
-    private var startRemainderPx = Offset.Zero
-    private var endRemainderPx = Offset.Zero
+    private var anchor: TerminalSelection? = null
+
+    private var handleDragOrigin: TerminalSelection? = null
 
     fun clear() {
         selection = null
+        anchor = null
     }
 
     fun selectWord(
@@ -30,16 +29,35 @@ class TerminalSelectionState {
         topRow: Int,
         offset: Offset
     ) {
+        anchor = wordAt(emulator, cellWidth, cellHeightPx, topRow, offset)
+        selection = anchor
+    }
+
+    fun extendTo(
+        emulator: TerminalEmulator,
+        cellWidth: Float,
+        cellHeightPx: Int,
+        topRow: Int,
+        offset: Offset
+    ) {
+        val pressed = anchor ?: return
+        selection = pressed.union(wordAt(emulator, cellWidth, cellHeightPx, topRow, offset))
+    }
+
+    private fun wordAt(
+        emulator: TerminalEmulator,
+        cellWidth: Float,
+        cellHeightPx: Int,
+        topRow: Int,
+        offset: Offset
+    ): TerminalSelection {
         val col = (offset.x / cellWidth).toInt().coerceIn(0, emulator.mColumns - 1)
         val screenRow = (offset.y / cellHeightPx).toInt().coerceIn(0, emulator.mRows - 1)
-        startRemainderPx = Offset.Zero
-        endRemainderPx = Offset.Zero
-        selection = wordSelectionAt(emulator, col, screenRow + topRow)
+        return wordSelectionAt(emulator, col, screenRow + topRow)
     }
 
     fun selectAll(emulator: TerminalEmulator) {
-        startRemainderPx = Offset.Zero
-        endRemainderPx = Offset.Zero
+        anchor = null
         selection = TerminalSelection(
             0,
             -emulator.screen.activeTranscriptRows,
@@ -49,20 +67,27 @@ class TerminalSelectionState {
     }
 
     fun shiftForScroll(scrolled: Int) {
-        selection = selection?.let {
-            it.copy(
-                startRow = it.startRow - scrolled,
-                endRow = it.endRow - scrolled
-            )
-        }
+        selection = selection?.shifted(scrolled)
+        anchor = anchor?.shifted(scrolled)
+        handleDragOrigin = handleDragOrigin?.shifted(scrolled)
     }
+
+    private fun TerminalSelection.shifted(scrolled: Int) =
+        copy(startRow = startRow - scrolled, endRow = endRow - scrolled)
 
     fun selectedText(emulator: TerminalEmulator): String? {
         val sel = selection?.normalized() ?: return null
         return emulator.getSelectedText(sel.startCol, sel.startRow, sel.endCol, sel.endRow)
     }
 
+    fun beginHandleDrag() {
+        handleDragOrigin = selection
+    }
+
     /**
+     * [dx] and [dy] are the finger's whole travel since [beginHandleDrag], so travel lost to clamping
+     * or to [validColumn] on one event is not missing from the next.
+     *
      * A handle is clamped so it cannot cross the other: dragging start past end holds it at end's
      * position instead of swapping which handle is "start". [validColumn] then snaps the landing column
      * off the trailing half of a wide character.
@@ -76,19 +101,9 @@ class TerminalSelectionState {
         dy: Float
     ) {
         val sel = selection ?: return
-        val remainder = if (isStart) startRemainderPx else endRemainderPx
-        val newRemainder = Offset(remainder.x + dx, remainder.y + dy)
-        val colDelta = (newRemainder.x / cellWidth).toInt()
-        val rowDelta = (newRemainder.y / cellHeightPx).toInt()
-        if (colDelta == 0 && rowDelta == 0) {
-            if (isStart) startRemainderPx = newRemainder else endRemainderPx = newRemainder
-            return
-        }
-        val settled = Offset(
-            newRemainder.x - colDelta * cellWidth,
-            newRemainder.y - rowDelta * cellHeightPx
-        )
-        if (isStart) startRemainderPx = settled else endRemainderPx = settled
+        val origin = handleDragOrigin ?: return
+        val colDelta = (dx / cellWidth).toInt()
+        val rowDelta = (dy / cellHeightPx).toInt()
 
         val minRow = -emulator.screen.activeTranscriptRows
         val maxRow = emulator.mRows - 1
@@ -96,17 +111,17 @@ class TerminalSelectionState {
 
         selection =
             if (isStart) {
-                var row = (sel.startRow + rowDelta).coerceIn(minRow, maxRow)
-                var col = (sel.startCol + colDelta).coerceIn(0, maxCol)
+                var row = (origin.startRow + rowDelta).coerceIn(minRow, maxRow)
+                var col = (origin.startCol + colDelta).coerceIn(0, maxCol)
                 if (row > sel.endRow) row = sel.endRow
                 if (row == sel.endRow && col > sel.endCol) col = sel.endCol
                 sel.copy(startRow = row, startCol = validColumn(emulator, row, col))
             } else {
-                var row = (sel.endRow + rowDelta).coerceIn(minRow, maxRow)
-                var col = (sel.endCol + colDelta).coerceIn(0, maxCol)
+                var row = (origin.endRow + rowDelta).coerceIn(minRow, maxRow)
+                var col = (origin.endCol + colDelta).coerceIn(0, maxCol)
                 if (row < sel.startRow) row = sel.startRow
                 if (row == sel.startRow && col < sel.startCol) col = sel.startCol
-                sel.copy(endRow = row, endCol = validColumn(emulator, row, col))
+                sel.copy(endRow = row, endCol = validColumn(emulator, row, col + 1) - 1)
             }
     }
 }

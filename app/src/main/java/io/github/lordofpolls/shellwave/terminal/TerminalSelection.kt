@@ -21,6 +21,15 @@ data class TerminalSelection(
         } else {
             this
         }
+
+    /** Both sides must already be [normalized]. */
+    internal fun union(other: TerminalSelection): TerminalSelection {
+        val first =
+            if (other.startRow < startRow || (other.startRow == startRow && other.startCol < startCol)) other else this
+        val last =
+            if (other.endRow > endRow || (other.endRow == endRow && other.endCol > endCol)) other else this
+        return TerminalSelection(first.startCol, first.startRow, last.endCol, last.endRow)
+    }
 }
 
 /**
@@ -38,7 +47,7 @@ data class TerminalSelection(
  */
 fun wordSelectionAt(emulator: TerminalEmulator, col: Int, row: Int): TerminalSelection {
     val lastCol = emulator.mColumns - 1
-    val clampedCol = validColumn(emulator, row, col.coerceIn(0, lastCol))
+    val clampedCol = col.coerceIn(0, lastCol)
     if (emulator.getSelectedText(clampedCol, row, clampedCol, row).isBlank()) {
         return TerminalSelection(clampedCol, row, clampedCol, row)
     }

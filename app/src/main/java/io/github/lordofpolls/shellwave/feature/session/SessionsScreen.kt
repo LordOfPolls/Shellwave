@@ -800,6 +800,19 @@ internal fun SessionTabBody(
                                 )
                             }
                         },
+                        onLongPressDrag = { offset ->
+                            val emulator = terminalEmulator
+                            val size = measuredSize
+                            if (emulator != null && size != null) {
+                                selectionState.extendTo(
+                                    emulator,
+                                    cellWidth,
+                                    size.cellHeightPx,
+                                    topRow,
+                                    offset
+                                )
+                            }
+                        },
                         isMouseReportingActive = {
                             terminalEmulator?.isMouseTrackingActive() ?: false
                         },

@@ -20,8 +20,9 @@ private enum class GestureMode { UNDECIDED, DRAG, PINCH, LONG_PRESS }
 
 /**
  * One finger dragging scrolls the scrollback or forwards mouse events; a long press without
- * movement starts selection; a second finger turns the gesture into a font-resizing pinch; a tap
- * focuses the IME or forwards a click. Which of each pair happens is the caller's decision.
+ * movement starts selection, which dragging on from there extends; a second finger turns the gesture
+ * into a font-resizing pinch; a tap focuses the IME or forwards a click. Which of each pair happens
+ * is the caller's decision.
  *
  * Hand-rolled instead of layering `detectDragGestures`, `detectTransformGestures` and
  * `detectTapGestures` in separate `pointerInput` blocks. Each of those consumes the same one-finger
@@ -36,12 +37,16 @@ private enum class GestureMode { UNDECIDED, DRAG, PINCH, LONG_PRESS }
  * long-press and raised its own "Paste / Select all / Autofill" menu. `NoOpTextToolbar` suppresses
  * that field's toolbar, not the gesture behind it; consuming the down first stops its
  * `awaitFirstDown()` from claiming the touch.
+ *
+ * Moves are read on `Initial` too: on `Main` that field's own scrolling consumes the drag first
+ * wherever Android's density-scaled slop is crossed before [TOUCH_SLOP_PX].
  */
 fun Modifier.terminalGestures(
     onDrag: (dy: Float) -> Unit,
     onPinch: (scale: Float) -> Unit,
     onTap: (Offset) -> Unit,
     onLongPress: (Offset) -> Unit,
+    onLongPressDrag: (Offset) -> Unit = {},
     isMouseReportingActive: () -> Boolean = { false },
     onMouseClick: (Offset) -> Unit = {},
     onMouseWheel: (Offset, dy: Float) -> Unit = { _, _ -> },
@@ -66,7 +71,7 @@ fun Modifier.terminalGestures(
             if (isMouseReportingActive()) {
                 var wheeling = false
                 while (true) {
-                    val event = awaitPointerEvent()
+                    val event = awaitPointerEvent(PointerEventPass.Initial)
                     val change1 =
                         event.changes.firstOrNull { it.id == pointer1 } ?: return@awaitEachGesture
                     if (!change1.pressed) {
@@ -92,7 +97,9 @@ fun Modifier.terminalGestures(
                     onLongPress(down.position)
                     break
                 }
-                val event = withTimeoutOrNull(remaining) { awaitPointerEvent() } ?: continue
+                val event = withTimeoutOrNull(remaining) {
+                    awaitPointerEvent(PointerEventPass.Initial)
+                } ?: continue
                 val pressed = event.changes.filter { it.pressed }
 
                 if (pointer2 == null && pressed.size >= 2) {
@@ -119,8 +126,9 @@ fun Modifier.terminalGestures(
                 }
             }
 
+            var extending = false
             while (true) {
-                val event = awaitPointerEvent()
+                val event = awaitPointerEvent(PointerEventPass.Initial)
                 when (mode) {
                     GestureMode.PINCH -> {
                         val p1 = event.changes.firstOrNull { it.id == pointer1 }
@@ -146,6 +154,12 @@ fun Modifier.terminalGestures(
 
                     GestureMode.LONG_PRESS -> {
                         if (event.changes.none { it.pressed }) return@awaitEachGesture
+                        val change1 = event.changes.firstOrNull { it.id == pointer1 }
+                        if (change1 != null && change1.pressed && change1.positionChange() != Offset.Zero) {
+                            extending = extending ||
+                                distanceBetween(down.position, change1.position) > TOUCH_SLOP_PX
+                            if (extending) onLongPressDrag(change1.position)
+                        }
                         event.changes.forEach { it.consume() }
                     }
 

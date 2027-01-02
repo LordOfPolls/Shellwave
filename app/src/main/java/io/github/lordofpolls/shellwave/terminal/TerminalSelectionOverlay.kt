@@ -7,11 +7,10 @@ import android.graphics.drawable.Drawable
 import android.view.ActionMode
 import android.view.Menu
 import android.view.MenuItem
+import android.view.MotionEvent
 import android.view.View
 import android.widget.ImageView
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
@@ -24,9 +23,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.pointerInteropFilter
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
@@ -106,6 +106,7 @@ fun TerminalSelectionOverlay(
                 hotspotFraction = LEFT_HANDLE_HOTSPOT_FRACTION,
                 targetXPx = (sel.startCol * cellWidth).toInt(),
                 targetYPx = (sel.startRow - topRow + 1) * cellHeightPx,
+                onDragStart = state::beginHandleDrag,
                 onDrag = { dx, dy ->
                     state.dragHandle(
                         emulator,
@@ -122,6 +123,7 @@ fun TerminalSelectionOverlay(
                 hotspotFraction = RIGHT_HANDLE_HOTSPOT_FRACTION,
                 targetXPx = ((sel.endCol + 1) * cellWidth).toInt(),
                 targetYPx = (sel.endRow - topRow + 1) * cellHeightPx,
+                onDragStart = state::beginHandleDrag,
                 onDrag = { dx, dy ->
                     state.dragHandle(
                         emulator,
@@ -151,12 +153,14 @@ private fun resolveHandleDrawable(context: Context, attrId: Int): Drawable? {
 }
 
 /** Positioned so [hotspotFraction] of its own width lands on ([targetXPx], [targetYPx]). */
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 private fun SelectionHandlePopup(
     handleAttr: Int,
     hotspotFraction: Float,
     targetXPx: Int,
     targetYPx: Int,
+    onDragStart: () -> Unit,
     onDrag: (dx: Float, dy: Float) -> Unit,
 ) {
     val context = LocalContext.current
@@ -170,6 +174,7 @@ private fun SelectionHandlePopup(
 
     val popupX = targetXPx - (widthPx * hotspotFraction).toInt()
     val popupY = targetYPx
+    var downAt by remember { mutableStateOf<Offset?>(null) }
 
     Popup(
         alignment = Alignment.TopStart,
@@ -184,23 +189,21 @@ private fun SelectionHandlePopup(
             modifier =
                 Modifier
                     .size(with(density) { widthPx.toDp() }, with(density) { heightPx.toDp() })
-                    .pointerInput(Unit) {
-                        awaitEachGesture {
-                            val down = awaitFirstDown()
-                            down.consume()
-                            var lastPosition = down.position
-                            while (true) {
-                                val event = awaitPointerEvent()
-                                val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                                if (!change.pressed) break
-                                change.consume()
-                                onDrag(
-                                    change.position.x - lastPosition.x,
-                                    change.position.y - lastPosition.y
-                                )
-                                lastPosition = change.position
+                    // Raw coordinates: the popup moves with the selection, so view-relative ones
+                    // cancel part of the finger's travel.
+                    .pointerInteropFilter { event ->
+                        when (event.actionMasked) {
+                            MotionEvent.ACTION_DOWN -> {
+                                downAt = Offset(event.rawX, event.rawY)
+                                onDragStart()
                             }
+                            MotionEvent.ACTION_MOVE ->
+                                downAt?.let { onDrag(event.rawX - it.x, event.rawY - it.y) }
+                            // rawX and rawY follow pointer 0, which is another finger from here on.
+                            MotionEvent.ACTION_POINTER_UP ->
+                                if (event.actionIndex == 0) downAt = null
                         }
+                        true
                     },
         ) {
             AndroidView(factory = { ctx ->

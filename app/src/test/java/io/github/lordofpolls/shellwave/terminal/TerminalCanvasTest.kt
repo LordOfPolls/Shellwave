@@ -31,6 +31,7 @@ class TerminalCanvasTest {
         state.selectWord(emulator, 21.7f, 40, 0, Offset(44.5f * 21.7f, 10f))
         assertEquals(TerminalSelection(44, 0, 44, 0), state.selection)
 
+        state.beginHandleDrag()
         state.dragHandle(emulator, 21.7f, 40, isStart = true, dx = -30.5f * 21.7f, dy = 0f)
         assertEquals(14, state.selection?.startCol)
     }
